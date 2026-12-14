@@ -5,7 +5,6 @@ import {
   StyleSheet,
   Switch,
   Text,
-  TextInput,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -17,6 +16,7 @@ import { MealTag } from '@/components/MealTag';
 import { KcalText } from '@/components/KcalText';
 import { EntryRow } from '@/components/EntryRow';
 import { PillButton } from '@/components/PillButton';
+import { ActivityLevelPicker } from '@/components/ActivityLevelPicker';
 import { FlameIcon, PencilIcon, SparkleIcon, TrashIcon } from '@/components/Icons';
 import { Bouncy } from '@/motion/Bouncy';
 import { PopIn } from '@/motion/PopIn';
@@ -33,8 +33,6 @@ import { isOnTarget } from '@/domain/calories';
 import { formatCnDateWithWeekday, todayStr } from '@/domain/dates';
 import { MEAL_META } from '@/domain/meals';
 import type { DaySummary, FoodEntry } from '@/domain/types';
-
-const QUICK_TDEE = [200, 350, 500, 650, 800];
 
 export default function TodayRecordScreen() {
   const { colors } = useAppTheme();
@@ -457,44 +455,18 @@ export default function TodayRecordScreen() {
           总消耗 = 基础代谢 {summary?.bmr ?? 1450} kcal + 今日活动消耗
         </Text>
 
-        <View
-          style={[
-            styles.sheetInputRow,
-            { backgroundColor: colors.cardAlt, borderColor: colors.border },
-          ]}>
-          <TextInput
-            value={tdeeDraft}
-            onChangeText={(t) => setTdeeDraft(t.replace(/[^\d]/g, ''))}
-            placeholder="例如 550"
-            placeholderTextColor={colors.inkMuted}
-            keyboardType="number-pad"
-            autoFocus
-            style={[styles.sheetNumInput, { color: colors.ink }]}
+        <ScrollView
+          style={styles.sheetScroll}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled">
+          <ActivityLevelPicker
+            bmr={summary?.bmr ?? 1450}
+            valueText={tdeeDraft}
+            onChangeText={setTdeeDraft}
           />
-          <Text style={[styles.sheetUnit, { color: colors.ink }]}>kcal</Text>
-        </View>
+        </ScrollView>
 
-        <View style={styles.quickRow}>
-          {QUICK_TDEE.map((val) => (
-            <Bouncy
-              key={val}
-              onPress={() => setTdeeDraft(String(val))}
-              style={[
-                styles.quickPill,
-                {
-                  backgroundColor:
-                    tdeeDraft === String(val) ? colors.accent : colors.accentSoft,
-                  borderColor: colors.border,
-                },
-              ]}>
-              <Text style={[styles.quickPillText, { color: colors.ink }]}>
-                +{val}
-              </Text>
-            </Bouncy>
-          ))}
-        </View>
-
-        <View style={styles.sheetActions}>
+        <View style={[styles.sheetActions, { marginTop: 14 }]}>
           <PillButton
             label="取消"
             variant="outline"
@@ -799,42 +771,10 @@ const styles = StyleSheet.create({
   },
   sheetSub: {
     fontSize: 12,
-    marginBottom: 14,
+    marginBottom: 10,
   },
-  sheetInputRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    borderWidth: 2,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    marginBottom: 12,
-  },
-  sheetNumInput: {
-    fontFamily: fontFamilies.number,
-    fontSize: 32,
-    flex: 1,
-    paddingVertical: 0,
-  },
-  sheetUnit: {
-    fontFamily: fontFamilies.numberBold,
-    fontSize: 18,
-  },
-  quickRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 18,
-  },
-  quickPill: {
-    paddingHorizontal: 13,
-    paddingVertical: 7,
-    borderRadius: radii.pill,
-    borderWidth: 1.8,
-  },
-  quickPillText: {
-    fontFamily: fontFamilies.numberBold,
-    fontSize: 14,
+  sheetScroll: {
+    maxHeight: 380,
   },
   sheetActions: {
     flexDirection: 'row',

@@ -229,7 +229,7 @@ export default function DataSettingsScreen() {
                   fullWidth
                 />
                 <PillButton
-                  label="继续清空 (1/2)"
+                  label="继续清空"
                   variant="danger"
                   onPress={() => {
                     triggerHaptic('warning');
@@ -244,7 +244,7 @@ export default function DataSettingsScreen() {
         ) : clearStep === 2 ? (
           <>
             <Text style={[styles.sheetTitle, { color: colors.danger }]}>
-              🚨 最后确认 (2/2)：清空后无法撤销
+              🚨 最后确认：清空后无法撤销
             </Text>
             <Text style={[styles.sheetDesc, { color: colors.inkSub }]}>
               请再次确认你要永久清空本机所有热量差与餐食记录。点击下方红色按钮后将立即执行。

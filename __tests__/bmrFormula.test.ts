@@ -1,4 +1,5 @@
-import { calculateBmr } from '@/domain/bmrFormula';
+import { calculateBmr, estimateActivityLevels } from '@/domain/bmrFormula';
+import { AI_PROVIDER_PRESETS } from '@/ai/providers';
 
 describe('calculateBmr (scientific BMR formulas)', () => {
   it('computes Mifflin-St Jeor and Harris-Benedict for female without body fat %', () => {
@@ -47,5 +48,26 @@ describe('calculateBmr (scientific BMR formulas)', () => {
   it('returns null for out-of-range inputs', () => {
     expect(calculateBmr({ gender: 'female', age: 3, heightCm: 165, weightKg: 55 })).toBeNull();
     expect(calculateBmr({ gender: 'male', age: 25, heightCm: 50, weightKg: 70 })).toBeNull();
+  });
+});
+
+describe('estimateActivityLevels & DeepSeek preset', () => {
+  it('estimates 5 ascending activity levels scaled from BMR', () => {
+    const levels = estimateActivityLevels(1450);
+    expect(levels).toHaveLength(5);
+    expect(levels[0].title).toBe('几乎没运动');
+    expect(levels[0].estimatedKcal).toBe(290); // 1450 * 0.20 = 290
+    expect(levels[1].estimatedKcal).toBe(545); // 1450 * 0.375 = 543.75 -> 545
+    expect(levels[2].estimatedKcal).toBe(800); // 1450 * 0.55 = 797.5 -> 800
+    for (let i = 1; i < levels.length; i++) {
+      expect(levels[i].estimatedKcal).toBeGreaterThan(levels[i - 1].estimatedKcal);
+    }
+  });
+
+  it('includes DeepSeek OpenAI-compatible provider preset', () => {
+    const ds = AI_PROVIDER_PRESETS.find((p) => p.id === 'deepseek');
+    expect(ds).toBeDefined();
+    expect(ds!.baseURL).toBe('https://api.deepseek.com/v1');
+    expect(ds!.defaultTextModel).toBe('deepseek-chat');
   });
 });

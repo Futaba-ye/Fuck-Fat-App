@@ -25,6 +25,14 @@ export const AI_PROVIDER_PRESETS: AiProviderPreset[] = [
     hint: '通用 OpenAI 官方接口',
   },
   {
+    id: 'deepseek',
+    name: 'DeepSeek',
+    baseURL: 'https://api.deepseek.com/v1',
+    defaultVisionModel: 'deepseek-chat',
+    defaultTextModel: 'deepseek-chat',
+    hint: 'DeepSeek 官方接口（deepseek-chat / deepseek-reasoner），报告诊断极高性价比；注：官方接口以文本为主，拍照识图需视所选模型/中转是否支持视觉',
+  },
+  {
     id: 'qwen',
     name: '通义千问 (DashScope)',
     baseURL: 'https://dashscope.aliyuncs.com/compatible-mode/v1',

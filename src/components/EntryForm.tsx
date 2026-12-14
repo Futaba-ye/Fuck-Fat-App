@@ -25,6 +25,7 @@ import Animated, {
 import { PaperBackground } from './PaperBackground';
 import { InkCard } from './InkCard';
 import { PillButton } from './PillButton';
+import { ActivityLevelPicker } from './ActivityLevelPicker';
 import {
   CameraIcon,
   ClockIcon,
@@ -60,14 +61,6 @@ interface EntryFormProps {
   initialDate?: string;
   initialMode?: 'intake' | 'burn';
 }
-
-const ACTIVITY_PRESETS = [
-  { label: '散步 30 分', kcal: 150 },
-  { label: '日常通勤', kcal: 300 },
-  { label: '力量训练', kcal: 280 },
-  { label: '慢跑 5km', kcal: 380 },
-  { label: '高强度运动', kcal: 550 },
-];
 
 export function EntryForm({
   existingEntry,
@@ -468,55 +461,20 @@ export function EntryForm({
           ) : null}
 
           {mode === 'burn' ? (
-            /* TDEE Activity Burn Editor */
+            /* TDEE Activity Burn Editor with Activity Level Estimator + Custom Input */
             <InkCard style={styles.sectionCard}>
               <Text style={[styles.fieldLabel, { color: colors.inkSub }]}>
                 当日基础代谢 BMR（可在设置修改）
               </Text>
-              <Text style={[styles.bmrHint, { color: colors.ink }]}>
+              <Text style={[styles.bmrHint, { color: colors.ink, marginBottom: 12 }]}>
                 {dayBmr.toLocaleString('en-US')} kcal
               </Text>
 
-              <Text style={[styles.fieldLabel, { color: colors.inkSub, marginTop: 14 }]}>
-                当日活动消耗 · TDEE 增量（kcal）
-              </Text>
-              <View
-                style={[
-                  styles.kcalInputRow,
-                  { borderColor: colors.border, backgroundColor: colors.cardAlt },
-                ]}>
-                <TextInput
-                  value={activityText}
-                  onChangeText={(t) => setActivityText(t.replace(/[^\d]/g, ''))}
-                  placeholder="例如 550"
-                  placeholderTextColor={colors.inkMuted}
-                  keyboardType="number-pad"
-                  style={[styles.bigKcalInput, { color: colors.ink }]}
-                />
-                <Text style={[styles.kcalUnit, { color: colors.ink }]}>kcal</Text>
-              </View>
-
-              <Text style={[styles.fieldLabel, { color: colors.inkSub, marginTop: 14 }]}>
-                快捷填入常见活动量：
-              </Text>
-              <View style={styles.presetWrap}>
-                {ACTIVITY_PRESETS.map((p) => (
-                  <Bouncy
-                    key={p.label}
-                    onPress={() => setActivityText(String(p.kcal))}
-                    style={[
-                      styles.presetChip,
-                      {
-                        backgroundColor: colors.accentSoft,
-                        borderColor: colors.border,
-                      },
-                    ]}>
-                    <Text style={[styles.presetText, { color: colors.ink }]}>
-                      {p.label} · {p.kcal}
-                    </Text>
-                  </Bouncy>
-                ))}
-              </View>
+              <ActivityLevelPicker
+                bmr={dayBmr}
+                valueText={activityText}
+                onChangeText={setActivityText}
+              />
             </InkCard>
           ) : (
             /* Intake Meal Composer + Camera AI Scan */
@@ -1258,21 +1216,6 @@ const styles = StyleSheet.create({
   bmrHint: {
     fontFamily: fontFamilies.number,
     fontSize: 22,
-  },
-  presetWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 8,
-  },
-  presetChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: radii.pill,
-    borderWidth: 1.6,
-  },
-  presetText: {
-    fontSize: 12,
-    fontWeight: '700',
   },
   deleteBtn: {
     marginTop: 16,
