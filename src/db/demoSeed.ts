@@ -8,6 +8,7 @@ interface SampleMeal {
   name: string;
   kcal: number;
   note?: string;
+  aiRaw?: string;
 }
 
 const SAMPLE_DAYS: { offset: number; activity: number; meals: SampleMeal[] }[] = [
@@ -17,7 +18,23 @@ const SAMPLE_DAYS: { offset: number; activity: number; meals: SampleMeal[] }[] =
     meals: [
       { mealType: 'breakfast', eatenAt: '08:10', name: '全麦吐司配煎蛋牛奶', kcal: 380 },
       { mealType: 'snack', eatenAt: '10:30', name: '冰美式 + 小香蕉', kcal: 110 },
-      { mealType: 'lunch', eatenAt: '12:25', name: '照烧鸡腿糙米饭', kcal: 620, note: '少放了一半酱汁' },
+      {
+        mealType: 'lunch',
+        eatenAt: '12:25',
+        name: '照烧鸡腿糙米饭',
+        kcal: 620,
+        note: '少放了一半酱汁',
+        aiRaw: JSON.stringify({
+          dishName: '照烧鸡腿糙米饭',
+          items: [
+            { name: '照烧鸡腿', kcal: 340, portion: '约150g' },
+            { name: '糙米饭', kcal: 220, portion: '约180g' },
+            { name: '清烫西兰花', kcal: 60, portion: '约100g' },
+          ],
+          totalKcal: 620,
+          confidence: 'high',
+        }),
+      },
       { mealType: 'snack', eatenAt: '15:40', name: '无糖希腊酸奶', kcal: 130 },
       { mealType: 'dinner', eatenAt: '18:50', name: '蒜蓉西兰花炒鸡胸肉', kcal: 380 },
     ],
@@ -102,7 +119,9 @@ export async function seedSampleWeek(): Promise<void> {
           name: m.name,
           kcal: m.kcal,
           note: m.note ?? null,
-          source: 'manual',
+          source: m.aiRaw ? 'ai' : 'manual',
+          aiKcal: m.aiRaw ? m.kcal : null,
+          aiRaw: m.aiRaw ?? null,
         });
       }
     }

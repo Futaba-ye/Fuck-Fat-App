@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
+import { Alert, ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { PaperBackground } from '@/components/PaperBackground';
@@ -7,11 +7,13 @@ import { InkCard } from '@/components/InkCard';
 import { KcalText } from '@/components/KcalText';
 import { EntryRow } from '@/components/EntryRow';
 import { PillButton } from '@/components/PillButton';
+import { ActivityLevelPicker } from '@/components/ActivityLevelPicker';
 import { BackIcon, PencilIcon, PlusIcon, SparkleIcon } from '@/components/Icons';
 import { Bouncy } from '@/motion/Bouncy';
 import { PopIn } from '@/motion/PopIn';
 import { RollingNumber } from '@/motion/RollingNumber';
 import { MascotPig } from '@/motion/MascotPig';
+import { SlideSheet } from '@/motion/SlideSheet';
 import { triggerHaptic } from '@/motion/springs';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { fontFamilies } from '@/theme/tokens';
@@ -32,11 +34,35 @@ export default function DailyReportScreen() {
 
   const [summary, setSummary] = useState<DaySummary | null>(null);
   const [entries, setEntries] = useState<FoodEntry[]>([]);
+  const [tdeeSheetOpen, setTdeeSheetOpen] = useState(false);
+  const [tdeeDraft, setTdeeDraft] = useState('');
 
   const handleToggleHideDiff = async (next: boolean) => {
     await db.setDayHideDiff(targetDate, next);
     bumpDataVersion();
     triggerHaptic('light');
+  };
+
+  const openTdeeSheet = () => {
+    setTdeeDraft(
+      summary?.activity !== null && summary?.activity !== undefined
+        ? String(summary.activity)
+        : ''
+    );
+    setTdeeSheetOpen(true);
+  };
+
+  const handleSaveTdee = async () => {
+    const trimmed = tdeeDraft.trim();
+    const num = trimmed === '' ? null : Number(trimmed);
+    if (num !== null && (!Number.isFinite(num) || num < 0 || num > 8000)) {
+      Alert.alert('数值有误', '请输入 0–8000 之间的活动消耗数值');
+      return;
+    }
+    await db.setDayActivity(targetDate, num === null ? null : Math.round(num));
+    setTdeeSheetOpen(false);
+    bumpDataVersion();
+    triggerHaptic('success');
   };
 
   useFocusEffect(
@@ -297,20 +323,15 @@ export default function DailyReportScreen() {
               kcal={summary?.activity ?? 0}
               showEditIcon
               showDivider
-              onPress={() =>
-                router.push({
-                  pathname: '/entry/new',
-                  params: { date: targetDate, mode: 'burn' },
-                })
-              }
+              onPress={openTdeeSheet}
             />
             <View style={styles.hideToggleRow}>
               <View style={styles.hideToggleLeft}>
                 <Text style={[styles.hideToggleTitle, { color: colors.ink }]}>
-                  🙈 消耗不确定，隐藏当日热量差
+                  🙈 隐藏当日热量差
                 </Text>
                 <Text style={[styles.hideToggleSub, { color: colors.inkSub }]}>
-                  开启后日历隐藏当日差值，不计入月均热量差
+                  日历隐藏当日数值，不加入月度统计
                 </Text>
               </View>
               <Switch
@@ -335,6 +356,41 @@ export default function DailyReportScreen() {
           />
         </View>
       </ScrollView>
+
+      <SlideSheet visible={tdeeSheetOpen} onClose={() => setTdeeSheetOpen(false)}>
+        <Text style={[styles.sheetTitle, { color: colors.ink }]}>
+          填写{formatCnMonthDay(targetDate)}活动消耗（TDEE 增量）
+        </Text>
+        <Text style={[styles.sheetSub, { color: colors.inkSub }]}>
+          总消耗 = 基础代谢 {summary?.bmr ?? 1450} kcal + 当日活动消耗
+        </Text>
+        <ScrollView
+          style={styles.sheetScroll}
+          showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled">
+          <ActivityLevelPicker
+            bmr={summary?.bmr ?? 1450}
+            valueText={tdeeDraft}
+            onChangeText={setTdeeDraft}
+          />
+        </ScrollView>
+        <View style={styles.sheetActions}>
+          <PillButton
+            label="取消"
+            variant="outline"
+            onPress={() => setTdeeSheetOpen(false)}
+            style={styles.flex1}
+            fullWidth
+          />
+          <PillButton
+            label="保存活动消耗"
+            variant="primary"
+            onPress={() => void handleSaveTdee()}
+            style={styles.flex1}
+            fullWidth
+          />
+        </View>
+      </SlideSheet>
     </PaperBackground>
   );
 }
@@ -517,4 +573,22 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 2,
   },
+  sheetTitle: {
+    fontFamily: fontFamilies.comic,
+    fontSize: 19,
+    marginBottom: 4,
+  },
+  sheetSub: {
+    fontSize: 12,
+    marginBottom: 10,
+  },
+  sheetScroll: {
+    maxHeight: 380,
+  },
+  sheetActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 14,
+  },
+  flex1: { flex: 1 },
 });

@@ -379,10 +379,10 @@ export default function TodayRecordScreen() {
             <View style={styles.hideTodayRow}>
               <View style={styles.flex1}>
                 <Text style={[styles.hideTodayTitle, { color: colors.ink }]}>
-                  🙈 消耗不确定，隐藏今日热量差
+                  🙈 隐藏今日热量差
                 </Text>
                 <Text style={[styles.burnSub, { color: colors.inkSub }]}>
-                  日历隐藏今日数值，不拉偏月度统计
+                  日历隐藏今日数值，不加入月度统计
                 </Text>
               </View>
               <Switch

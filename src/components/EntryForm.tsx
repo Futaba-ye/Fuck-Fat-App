@@ -25,7 +25,6 @@ import Animated, {
 import { PaperBackground } from './PaperBackground';
 import { InkCard } from './InkCard';
 import { PillButton } from './PillButton';
-import { ActivityLevelPicker } from './ActivityLevelPicker';
 import {
   CameraIcon,
   ClockIcon,
@@ -51,7 +50,7 @@ import {
   normalizeTimeInput,
 } from '@/domain/meals';
 import { currentTimeStr, formatCnMonthDay, todayStr } from '@/domain/dates';
-import type { AiFoodScanResult, FoodEntry, MealType } from '@/domain/types';
+import type { AiFoodScanResult, AiScanItem, FoodEntry, MealType } from '@/domain/types';
 import { prepareMealImage } from '@/ai/imagePrep';
 import { scanFoodPhoto } from '@/ai/client';
 import { getAiApiKey } from '@/ai/secretStore';
@@ -59,14 +58,26 @@ import { getAiApiKey } from '@/ai/secretStore';
 interface EntryFormProps {
   existingEntry?: FoodEntry | null;
   initialDate?: string;
-  initialMode?: 'intake' | 'burn';
 }
 
-export function EntryForm({
-  existingEntry,
-  initialDate,
-  initialMode = 'intake',
-}: EntryFormProps) {
+function parseSavedBreakdown(aiRaw?: string | null): AiScanItem[] {
+  if (!aiRaw) return [];
+  try {
+    const parsed = JSON.parse(aiRaw) as Partial<AiFoodScanResult>;
+    if (!Array.isArray(parsed.items)) return [];
+    return parsed.items.filter(
+      (it): it is AiScanItem =>
+        Boolean(it) &&
+        typeof it.name === 'string' &&
+        it.name.trim().length > 0 &&
+        Number.isFinite(Number(it.kcal))
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function EntryForm({ existingEntry, initialDate }: EntryFormProps) {
   const { colors } = useAppTheme();
   const { enabled: animationsEnabled } = useMotionEnabled();
   const insets = useSafeAreaInsets();
@@ -76,13 +87,15 @@ export function EntryForm({
   const isEdit = Boolean(existingEntry);
   const targetDate = existingEntry?.date ?? initialDate ?? todayStr();
 
-  const [mode, setMode] = useState<'intake' | 'burn'>(isEdit ? 'intake' : initialMode);
   const [mealType, setMealType] = useState<MealType>(
     existingEntry?.mealType ?? defaultMealByTime()
   );
   const [name, setName] = useState(existingEntry?.name ?? '');
   const [kcalText, setKcalText] = useState(
     existingEntry ? String(existingEntry.kcal) : ''
+  );
+  const [breakdownItems, setBreakdownItems] = useState<AiScanItem[]>(() =>
+    parseSavedBreakdown(existingEntry?.aiRaw)
   );
   const [eatenAt, setEatenAt] = useState(
     existingEntry?.eatenAt ?? currentTimeStr()
@@ -99,33 +112,12 @@ export function EntryForm({
   const [aiError, setAiError] = useState<string | null>(null);
   const [sparkleTrigger, setSparkleTrigger] = useState(0);
 
-  // Burn (TDEE incremental activity) state
-  const [activityText, setActivityText] = useState('');
-  const [dayBmr, setDayBmr] = useState(1450);
   const [saving, setSaving] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   // Scanning laser animation
   const scanLineY = useSharedValue(0);
   const bracketScale = useSharedValue(1);
-
-  useEffect(() => {
-    let mounted = true;
-    (async () => {
-      const [bmr, log] = await Promise.all([
-        db.getBmrForDate(targetDate),
-        db.getDayLog(targetDate),
-      ]);
-      if (!mounted) return;
-      setDayBmr(bmr);
-      if (log?.activityKcal !== null && log?.activityKcal !== undefined) {
-        setActivityText(String(log.activityKcal));
-      }
-    })();
-    return () => {
-      mounted = false;
-    };
-  }, [targetDate]);
 
   useEffect(() => {
     cancelAnimation(scanLineY);
@@ -173,6 +165,27 @@ export function EntryForm({
     }
   };
 
+  const handleUpdateBreakdownKcal = (index: number, raw: string) => {
+    const num = Number(raw.replace(/[^\d]/g, '')) || 0;
+    setBreakdownItems((prev) => {
+      const next = prev.map((it, i) => (i === index ? { ...it, kcal: num } : it));
+      const sum = next.reduce((acc, it) => acc + it.kcal, 0);
+      setKcalText(String(sum));
+      return next;
+    });
+  };
+
+  const handleRemoveBreakdownItem = (index: number) => {
+    setBreakdownItems((prev) => {
+      const next = prev.filter((_, i) => i !== index);
+      if (next.length > 0) {
+        const sum = next.reduce((acc, it) => acc + it.kcal, 0);
+        setKcalText(String(sum));
+      }
+      return next;
+    });
+  };
+
   const handlePickOrCapture = async (fromCamera: boolean) => {
     setAiError(null);
     try {
@@ -204,10 +217,11 @@ export function EntryForm({
       const prepared = await prepareMealImage(asset.uri, asset.base64);
       setPhotoUri(prepared.thumbnailUri);
 
-      // Check API Key before scanning
       const apiKey = await getAiApiKey();
       if (!apiKey.trim()) {
-        setAiError('尚未配置 AI API Key，照片已保存，请手动填写热量或前往「我的 → AI 配置」开启自动识图。');
+        setAiError(
+          '尚未配置 AI API Key，照片已保存，请手动填写热量或前往「我的 → AI 配置」开启自动识图。'
+        );
         return;
       }
 
@@ -225,6 +239,7 @@ export function EntryForm({
         );
 
         setAiResult(result);
+        setBreakdownItems(result.items);
         if (!name.trim()) {
           setName(result.dishName);
           setAiFilledName(true);
@@ -253,27 +268,6 @@ export function EntryForm({
   const handleSave = async () => {
     if (saving) return;
 
-    if (mode === 'burn') {
-      const val = Number(activityText.trim());
-      if (activityText.trim() !== '' && (!Number.isFinite(val) || val < 0 || val > 8000)) {
-        Alert.alert('数值无效', '请输入 0–8000 之间的活动消耗热量');
-        return;
-      }
-      setSaving(true);
-      try {
-        await db.setDayActivity(
-          targetDate,
-          activityText.trim() === '' ? null : Math.round(val)
-        );
-        bumpDataVersion();
-        triggerHaptic('success');
-        router.back();
-      } finally {
-        setSaving(false);
-      }
-      return;
-    }
-
     const kcalNum = Number(kcalText.trim());
     if (!kcalText.trim() || !Number.isFinite(kcalNum) || kcalNum < 0 || kcalNum > 9999) {
       Alert.alert('请填写热量', '请输入有效热量数值（0–9999 kcal）');
@@ -288,6 +282,23 @@ export function EntryForm({
         : 'ai_edited'
       : existingEntry?.source ?? 'manual';
 
+    // Persist itemized breakdown directly inside this single record's aiRaw JSON
+    let nextAiRaw: string | null = existingEntry?.aiRaw ?? null;
+    if (breakdownItems.length > 0) {
+      const payload: AiFoodScanResult = {
+        dishName: finalName,
+        items: breakdownItems,
+        totalKcal: Math.round(kcalNum),
+        confidence: aiResult?.confidence ?? 'medium',
+        note: aiResult?.note,
+      };
+      nextAiRaw = JSON.stringify(payload);
+    } else if (aiResult) {
+      nextAiRaw = JSON.stringify(aiResult);
+    } else if (existingEntry?.aiRaw && breakdownItems.length === 0) {
+      nextAiRaw = null;
+    }
+
     setSaving(true);
     try {
       if (existingEntry) {
@@ -300,7 +311,7 @@ export function EntryForm({
           photoUri,
           source,
           aiKcal: aiResult?.totalKcal ?? existingEntry.aiKcal ?? null,
-          aiRaw: aiResult ? JSON.stringify(aiResult) : existingEntry.aiRaw ?? null,
+          aiRaw: nextAiRaw,
         });
       } else {
         await db.createFoodEntry({
@@ -313,34 +324,7 @@ export function EntryForm({
           photoUri,
           source,
           aiKcal: aiResult?.totalKcal ?? null,
-          aiRaw: aiResult ? JSON.stringify(aiResult) : null,
-        });
-      }
-      bumpDataVersion();
-      triggerHaptic('success');
-      router.back();
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const handleSplitItems = async () => {
-    if (!aiResult || aiResult.items.length < 2 || saving) return;
-    setSaving(true);
-    try {
-      const finalTime = normalizeTimeInput(eatenAt, currentTimeStr());
-      for (const item of aiResult.items) {
-        await db.createFoodEntry({
-          date: targetDate,
-          mealType,
-          eatenAt: finalTime,
-          name: item.name,
-          kcal: item.kcal,
-          note: item.portion ? `AI 拆分 · ${item.portion}` : note.trim() || null,
-          photoUri,
-          source: 'ai',
-          aiKcal: item.kcal,
-          aiRaw: JSON.stringify(aiResult),
+          aiRaw: nextAiRaw,
         });
       }
       bumpDataVersion();
@@ -409,418 +393,378 @@ export function EntryForm({
           ]}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}>
-          {/* Mode Toggle: 记摄入 vs 记消耗 (TDEE) */}
-          {!isEdit ? (
-            <View style={styles.toggleOuter}>
-              <View
-                style={[
-                  styles.toggleShadow,
-                  { backgroundColor: colors.shadow },
-                ]}
-              />
-              <View
-                style={[
-                  styles.toggleBar,
-                  {
-                    backgroundColor: colors.accentSoft,
-                    borderColor: colors.border,
-                  },
-                ]}>
-                <Bouncy
-                  onPress={() => setMode('intake')}
-                  containerStyle={styles.flex}
-                  style={[
-                    styles.toggleItem,
-                    mode === 'intake' && {
-                      backgroundColor: colors.accent,
-                      borderColor: colors.border,
-                      borderWidth: 2,
-                    },
-                  ]}>
-                  <Text style={[styles.toggleLabel, { color: colors.ink }]}>
-                    🍱 记摄入
-                  </Text>
-                </Bouncy>
-                <Bouncy
-                  onPress={() => setMode('burn')}
-                  containerStyle={styles.flex}
-                  style={[
-                    styles.toggleItem,
-                    mode === 'burn' && {
-                      backgroundColor: colors.accent,
-                      borderColor: colors.border,
-                      borderWidth: 2,
-                    },
-                  ]}>
-                  <Text style={[styles.toggleLabel, { color: colors.ink }]}>
-                    🏃 记消耗 (TDEE)
-                  </Text>
-                </Bouncy>
-              </View>
-            </View>
-          ) : null}
-
-          {mode === 'burn' ? (
-            /* TDEE Activity Burn Editor with Activity Level Estimator + Custom Input */
-            <InkCard style={styles.sectionCard}>
-              <Text style={[styles.fieldLabel, { color: colors.inkSub }]}>
-                当日基础代谢 BMR（可在设置修改）
-              </Text>
-              <Text style={[styles.bmrHint, { color: colors.ink, marginBottom: 12 }]}>
-                {dayBmr.toLocaleString('en-US')} kcal
-              </Text>
-
-              <ActivityLevelPicker
-                bmr={dayBmr}
-                valueText={activityText}
-                onChangeText={setActivityText}
-              />
-            </InkCard>
-          ) : (
-            /* Intake Meal Composer + Camera AI Scan */
-            <>
-              {/* Meal Category Chips */}
-              <View style={styles.mealRow}>
-                <Text style={[styles.mealRowLabel, { color: colors.ink }]}>
-                  选择餐次：
-                </Text>
-                <View style={styles.mealChips}>
-                  {MEAL_LIST.map((m) => {
-                    const selected = mealType === m.type;
-                    return (
-                      <Bouncy
-                        key={m.type}
-                        onPress={() => handleSelectMeal(m.type)}
-                        containerStyle={styles.flex}
-                        style={[
-                          styles.mealChip,
-                          {
-                            backgroundColor: selected ? colors.accent : colors.card,
-                            borderColor: colors.border,
-                          },
-                        ]}>
-                        <Text
-                          style={[
-                            styles.mealChipText,
-                            { color: colors.ink, fontWeight: selected ? '800' : '600' },
-                          ]}>
-                          {m.label}
-                        </Text>
-                      </Bouncy>
-                    );
-                  })}
-                </View>
-              </View>
-
-              {/* Dish Name & Editable Calorie Card */}
-              <InkCard style={styles.sectionCard}>
-                <Text style={[styles.fieldLabel, { color: colors.inkSub }]}>
-                  菜品名称（选填，拍照后可自动识别）
-                </Text>
-                <View
-                  style={[
-                    styles.nameInputBox,
-                    { borderColor: colors.border, backgroundColor: colors.white },
-                  ]}>
-                  <TextInput
-                    value={name}
-                    onChangeText={(t) => {
-                      setName(t);
-                      setAiFilledName(false);
-                    }}
-                    placeholder="如：照烧鸡腿糙米饭"
-                    placeholderTextColor={colors.inkMuted}
-                    style={[styles.nameInput, { color: colors.ink }]}
-                  />
-                  {aiFilledName ? (
-                    <View
-                      style={[
-                        styles.aiTag,
-                        { backgroundColor: colors.accent },
-                      ]}>
-                      <SparkleIcon size={12} color={colors.ink} fill={colors.white} />
-                      <Text style={[styles.aiTagText, { color: colors.ink }]}>
-                        AI已自动填充
-                      </Text>
-                    </View>
-                  ) : null}
-                </View>
-
-                <Text style={[styles.fieldLabel, { color: colors.inkSub, marginTop: 14 }]}>
-                  热量估算（可随时手动微调）
-                </Text>
-                <View style={styles.kcalRow}>
-                  <View style={styles.kcalLeft}>
-                    <TextInput
-                      value={kcalText}
-                      onChangeText={(t) => setKcalText(t.replace(/[^\d]/g, ''))}
-                      placeholder="0"
-                      placeholderTextColor={colors.inkMuted}
-                      keyboardType="number-pad"
-                      style={[styles.bigKcalInput, { color: colors.ink }]}
-                    />
-                    <Text style={[styles.kcalUnit, { color: colors.ink }]}>kcal</Text>
-                  </View>
-                  <View
+          {/* Meal Category Chips */}
+          <View style={styles.mealRow}>
+            <Text style={[styles.mealRowLabel, { color: colors.ink }]}>
+              选择餐次：
+            </Text>
+            <View style={styles.mealChips}>
+              {MEAL_LIST.map((m) => {
+                const selected = mealType === m.type;
+                return (
+                  <Bouncy
+                    key={m.type}
+                    onPress={() => handleSelectMeal(m.type)}
+                    containerStyle={styles.flex}
                     style={[
-                      styles.tweakBadge,
-                      { backgroundColor: colors.accentSoft },
-                    ]}>
-                    <PencilIcon size={13} color={colors.ink} />
-                    <Text style={[styles.tweakText, { color: colors.ink }]}>
-                      点击微调
-                    </Text>
-                  </View>
-                </View>
-              </InkCard>
-
-              {/* Camera & AI Food Scanner Card */}
-              <InkCard style={styles.sectionCard}>
-                <View style={styles.previewWrap}>
-                  <SparkleBurst trigger={sparkleTrigger} />
-
-                  <View
-                    style={[
-                      styles.photoFrame,
+                      styles.mealChip,
                       {
-                        backgroundColor: colors.cardAlt,
+                        backgroundColor: selected ? colors.accent : colors.card,
                         borderColor: colors.border,
                       },
                     ]}>
-                    {photoUri ? (
-                      <Image
-                        source={{ uri: photoUri }}
-                        style={styles.photoImg}
-                        contentFit="cover"
-                      />
-                    ) : (
-                      <View style={styles.placeholderBox}>
-                        <MascotPig mood={scanning ? 'think' : 'idle'} size={78} />
-                        <Text style={[styles.placeholderTitle, { color: colors.ink }]}>
-                          拍一张食物照片，小猪帮你算热量
-                        </Text>
-                        <Text style={[styles.placeholderSub, { color: colors.inkSub }]}>
-                          自动识别菜名并估算热量，支持手动微调
-                        </Text>
-                      </View>
-                    )}
-
-                    {/* 4 Cute Pink Comic Viewfinder Corners */}
-                    <Animated.View
-                      pointerEvents="none"
-                      style={[styles.bracketsOverlay, bracketAnim]}>
-                      <View
-                        style={[
-                          styles.corner,
-                          styles.cornerTL,
-                          { borderColor: colors.accent },
-                        ]}
-                      />
-                      <View
-                        style={[
-                          styles.corner,
-                          styles.cornerTR,
-                          { borderColor: colors.accent },
-                        ]}
-                      />
-                      <View
-                        style={[
-                          styles.corner,
-                          styles.cornerBL,
-                          { borderColor: colors.accent },
-                        ]}
-                      />
-                      <View
-                        style={[
-                          styles.corner,
-                          styles.cornerBR,
-                          { borderColor: colors.accent },
-                        ]}
-                      />
-                    </Animated.View>
-
-                    {/* Animated Scan Line while AI is analyzing */}
-                    {scanning ? (
-                      <>
-                        <Animated.View
-                          pointerEvents="none"
-                          style={[
-                            styles.scanLine,
-                            { backgroundColor: colors.accent },
-                            scanLineStyle,
-                          ]}
-                        />
-                        <View
-                          style={[
-                            styles.scanOverlayPill,
-                            {
-                              backgroundColor: colors.card,
-                              borderColor: colors.border,
-                            },
-                          ]}>
-                          <MascotPig mood="think" size={34} />
-                          <Text style={[styles.scanOverlayText, { color: colors.ink }]}>
-                            小猪正在仔细识别菜品热量…
-                          </Text>
-                        </View>
-                      </>
-                    ) : null}
-
-                    {/* Floating AI Completion Badge */}
-                    {!scanning && aiResult ? (
-                      <View
-                        style={[
-                          styles.aiDoneBadge,
-                          {
-                            backgroundColor: colors.accent,
-                            borderColor: colors.border,
-                          },
-                        ]}>
-                        <SparkleIcon size={14} color={colors.ink} fill={colors.white} />
-                        <Text
-                          style={[styles.aiDoneText, { color: colors.ink }]}
-                          numberOfLines={1}>
-                          AI识别完成：{aiResult.dishName} · 约 {aiResult.totalKcal} kcal
-                        </Text>
-                      </View>
-                    ) : null}
-                  </View>
-
-                  {/* Multi-dish breakdown + optional split action */}
-                  {aiResult && aiResult.items.length > 1 ? (
-                    <View
+                    <Text
                       style={[
-                        styles.multiBox,
-                        {
-                          backgroundColor: colors.accentSoft,
-                          borderColor: colors.border,
-                        },
+                        styles.mealChipText,
+                        { color: colors.ink, fontWeight: selected ? '800' : '600' },
                       ]}>
-                      <Text style={[styles.multiTitle, { color: colors.ink }]}>
-                        识别到 {aiResult.items.length} 道食物（默认合并保存）：
-                      </Text>
-                      {aiResult.items.map((it, idx) => (
-                        <Text
-                          key={`${it.name}-${idx}`}
-                          style={[styles.multiItem, { color: colors.inkSub }]}>
-                          • {it.name}
-                          {it.portion ? `（${it.portion}）` : ''}：{it.kcal} kcal
-                        </Text>
-                      ))}
-                      <PillButton
-                        label="拆分为多条分别记录"
-                        variant="outline"
-                        size="sm"
-                        onPress={handleSplitItems}
-                        style={styles.splitBtn}
-                      />
-                    </View>
-                  ) : null}
+                      {m.label}
+                    </Text>
+                  </Bouncy>
+                );
+              })}
+            </View>
+          </View>
 
-                  {aiError ? (
-                    <View
-                      style={[
-                        styles.errorBanner,
-                        {
-                          backgroundColor: colors.surplusSoft,
-                          borderColor: colors.surplus,
-                        },
-                      ]}>
-                      <Text style={[styles.errorText, { color: colors.ink }]}>
-                        {aiError}
+          {/* Dish Name + Inline Breakdown ("细分") + Editable Calorie Card */}
+          <InkCard style={styles.sectionCard}>
+            <Text style={[styles.fieldLabel, { color: colors.inkSub }]}>
+              菜品名称（选填，拍照后可自动识别）
+            </Text>
+            <View
+              style={[
+                styles.nameInputBox,
+                { borderColor: colors.border, backgroundColor: colors.white },
+              ]}>
+              <TextInput
+                value={name}
+                onChangeText={(t) => {
+                  setName(t);
+                  setAiFilledName(false);
+                }}
+                placeholder="如：照烧鸡腿糙米饭"
+                placeholderTextColor={colors.inkMuted}
+                style={[styles.nameInput, { color: colors.ink }]}
+              />
+              {aiFilledName ? (
+                <View style={[styles.aiTag, { backgroundColor: colors.accent }]}>
+                  <SparkleIcon size={12} color={colors.ink} fill={colors.white} />
+                  <Text style={[styles.aiTagText, { color: colors.ink }]}>
+                    AI已自动填充
+                  </Text>
+                </View>
+              ) : null}
+            </View>
+
+            {/* Inline AI Itemized Breakdown ("细分") — saved inside this entry, hidden on root Record list */}
+            {breakdownItems.length > 0 ? (
+              <View
+                style={[
+                  styles.breakdownBox,
+                  {
+                    backgroundColor: colors.accentSoft,
+                    borderColor: colors.divider,
+                  },
+                ]}>
+                <View style={styles.breakdownHeader}>
+                  <SparkleIcon size={13} color={colors.ink} fill={colors.accent} />
+                  <Text style={[styles.breakdownTitle, { color: colors.ink }]}>
+                    热量细分（共 {breakdownItems.length} 项，仅保存在本条记录详情内）
+                  </Text>
+                </View>
+
+                {breakdownItems.map((it, idx) => (
+                  <View
+                    key={`${it.name}-${idx}`}
+                    style={[
+                      styles.breakdownRow,
+                      idx < breakdownItems.length - 1 && {
+                        borderBottomWidth: 1,
+                        borderBottomColor: colors.divider,
+                        borderStyle: 'dashed',
+                      },
+                    ]}>
+                    <View style={styles.breakdownLeft}>
+                      <Text
+                        style={[styles.breakdownName, { color: colors.ink }]}
+                        numberOfLines={1}>
+                        • {it.name}
                       </Text>
-                      {aiError.includes('API Key') ? (
-                        <Bouncy
-                          onPress={() => router.push('/settings/ai')}
-                          style={styles.goAiBtn}>
-                          <Text style={[styles.goAiText, { color: colors.accentStrong }]}>
-                            去配置 AI 模型 →
-                          </Text>
-                        </Bouncy>
+                      {it.portion ? (
+                        <Text style={[styles.breakdownPortion, { color: colors.inkSub }]}>
+                          {it.portion}
+                        </Text>
                       ) : null}
                     </View>
-                  ) : null}
-
-                  {/* Two side-by-side Camera / Album buttons */}
-                  <View style={styles.cameraBtnRow}>
-                    <PillButton
-                      label="拍照识别"
-                      variant="primary"
-                      icon={<CameraIcon size={18} color={colors.ink} />}
-                      onPress={() => void handlePickOrCapture(true)}
-                      disabled={scanning}
-                      style={styles.halfBtn}
-                      fullWidth
-                    />
-                    <PillButton
-                      label="相册选图"
-                      variant="soft"
-                      icon={<GalleryIcon size={18} color={colors.ink} />}
-                      onPress={() => void handlePickOrCapture(false)}
-                      disabled={scanning}
-                      style={styles.halfBtn}
-                      fullWidth
-                    />
+                    <View style={styles.breakdownRight}>
+                      <TextInput
+                        value={String(it.kcal)}
+                        onChangeText={(t) => handleUpdateBreakdownKcal(idx, t)}
+                        keyboardType="number-pad"
+                        style={[
+                          styles.breakdownKcalInput,
+                          {
+                            color: colors.ink,
+                            backgroundColor: colors.white,
+                            borderColor: colors.border,
+                          },
+                        ]}
+                      />
+                      <Text style={[styles.breakdownUnit, { color: colors.inkSub }]}>
+                        kcal
+                      </Text>
+                      <Bouncy
+                        onPress={() => handleRemoveBreakdownItem(idx)}
+                        style={styles.breakdownDel}>
+                        <Text style={[styles.breakdownDelText, { color: colors.inkSub }]}>
+                          ✕
+                        </Text>
+                      </Bouncy>
+                    </View>
                   </View>
-                </View>
-              </InkCard>
+                ))}
+              </View>
+            ) : null}
 
-              {/* Time Insertion & Note Section */}
-              <View style={styles.timeRow}>
-                <ClockIcon size={16} color={colors.ink} />
-                <Text style={[styles.timeLabel, { color: colors.ink }]}>
-                  插入时间：
-                </Text>
+            <Text style={[styles.fieldLabel, { color: colors.inkSub, marginTop: 14 }]}>
+              热量估算（可随时手动微调）
+            </Text>
+            <View style={styles.kcalRow}>
+              <View style={styles.kcalLeft}>
                 <TextInput
-                  value={eatenAt}
-                  onChangeText={setEatenAt}
-                  placeholder="12:25"
+                  value={kcalText}
+                  onChangeText={(t) => setKcalText(t.replace(/[^\d]/g, ''))}
+                  placeholder="0"
                   placeholderTextColor={colors.inkMuted}
-                  style={[
-                    styles.timeInput,
-                    {
-                      color: colors.ink,
-                      borderColor: colors.border,
-                      backgroundColor: colors.card,
-                    },
-                  ]}
-                  maxLength={5}
+                  keyboardType="number-pad"
+                  style={[styles.bigKcalInput, { color: colors.ink }]}
                 />
-                <Text style={[styles.timePeriod, { color: colors.inkSub }]}>
-                  （{MEAL_META[mealType].periodLabel} · 决定列表排序）
+                <Text style={[styles.kcalUnit, { color: colors.ink }]}>kcal</Text>
+              </View>
+              <View
+                style={[styles.tweakBadge, { backgroundColor: colors.accentSoft }]}>
+                <PencilIcon size={13} color={colors.ink} />
+                <Text style={[styles.tweakText, { color: colors.ink }]}>
+                  点击微调
                 </Text>
               </View>
+            </View>
+          </InkCard>
+
+          {/* Camera & AI Food Scanner Card */}
+          <InkCard style={styles.sectionCard}>
+            <View style={styles.previewWrap}>
+              <SparkleBurst trigger={sparkleTrigger} />
 
               <View
                 style={[
-                  styles.noteBox,
+                  styles.photoFrame,
                   {
+                    backgroundColor: colors.cardAlt,
                     borderColor: colors.border,
-                    backgroundColor: colors.card,
                   },
                 ]}>
-                <TextInput
-                  value={note}
-                  onChangeText={setNote}
-                  placeholder="备忘：少放了一半酱汁、只吃了半碗饭..."
-                  placeholderTextColor={colors.inkMuted}
-                  style={[styles.noteInput, { color: colors.ink }]}
-                  multiline
-                />
+                {photoUri ? (
+                  <Image
+                    source={{ uri: photoUri }}
+                    style={styles.photoImg}
+                    contentFit="cover"
+                  />
+                ) : (
+                  <View style={styles.placeholderBox}>
+                    <MascotPig mood={scanning ? 'think' : 'idle'} size={78} />
+                    <Text style={[styles.placeholderTitle, { color: colors.ink }]}>
+                      拍一张食物照片，小猪帮你算热量
+                    </Text>
+                    <Text style={[styles.placeholderSub, { color: colors.inkSub }]}>
+                      自动识别菜名并估算热量，支持手动微调
+                    </Text>
+                  </View>
+                )}
+
+                {/* 4 Cute Pink Comic Viewfinder Corners */}
+                <Animated.View
+                  pointerEvents="none"
+                  style={[styles.bracketsOverlay, bracketAnim]}>
+                  <View
+                    style={[
+                      styles.corner,
+                      styles.cornerTL,
+                      { borderColor: colors.accent },
+                    ]}
+                  />
+                  <View
+                    style={[
+                      styles.corner,
+                      styles.cornerTR,
+                      { borderColor: colors.accent },
+                    ]}
+                  />
+                  <View
+                    style={[
+                      styles.corner,
+                      styles.cornerBL,
+                      { borderColor: colors.accent },
+                    ]}
+                  />
+                  <View
+                    style={[
+                      styles.corner,
+                      styles.cornerBR,
+                      { borderColor: colors.accent },
+                    ]}
+                  />
+                </Animated.View>
+
+                {/* Animated Scan Line while AI is analyzing */}
+                {scanning ? (
+                  <>
+                    <Animated.View
+                      pointerEvents="none"
+                      style={[
+                        styles.scanLine,
+                        { backgroundColor: colors.accent },
+                        scanLineStyle,
+                      ]}
+                    />
+                    <View
+                      style={[
+                        styles.scanOverlayPill,
+                        {
+                          backgroundColor: colors.card,
+                          borderColor: colors.border,
+                        },
+                      ]}>
+                      <MascotPig mood="think" size={34} />
+                      <Text style={[styles.scanOverlayText, { color: colors.ink }]}>
+                        小猪正在仔细识别菜品热量…
+                      </Text>
+                    </View>
+                  </>
+                ) : null}
+
+                {/* Floating AI Completion Badge */}
+                {!scanning && aiResult ? (
+                  <View
+                    style={[
+                      styles.aiDoneBadge,
+                      {
+                        backgroundColor: colors.accent,
+                        borderColor: colors.border,
+                      },
+                    ]}>
+                    <SparkleIcon size={14} color={colors.ink} fill={colors.white} />
+                    <Text
+                      style={[styles.aiDoneText, { color: colors.ink }]}
+                      numberOfLines={1}>
+                      AI识别完成：{aiResult.dishName} · 约 {aiResult.totalKcal} kcal
+                    </Text>
+                  </View>
+                ) : null}
               </View>
 
-              {isEdit ? (
-                <PillButton
-                  label="删除这条记录"
-                  variant="danger"
-                  icon={<TrashIcon size={17} color={colors.danger} />}
-                  onPress={handleDelete}
-                  fullWidth
-                  style={styles.deleteBtn}
-                />
+              {aiError ? (
+                <View
+                  style={[
+                    styles.errorBanner,
+                    {
+                      backgroundColor: colors.surplusSoft,
+                      borderColor: colors.surplus,
+                    },
+                  ]}>
+                  <Text style={[styles.errorText, { color: colors.ink }]}>
+                    {aiError}
+                  </Text>
+                  {aiError.includes('API Key') ? (
+                    <Bouncy
+                      onPress={() => router.push('/settings/ai')}
+                      style={styles.goAiBtn}>
+                      <Text style={[styles.goAiText, { color: colors.accentStrong }]}>
+                        去配置 AI 模型 →
+                      </Text>
+                    </Bouncy>
+                  ) : null}
+                </View>
               ) : null}
-            </>
-          )}
+
+              {/* Two side-by-side Camera / Album buttons */}
+              <View style={styles.cameraBtnRow}>
+                <PillButton
+                  label="拍照识别"
+                  variant="primary"
+                  icon={<CameraIcon size={18} color={colors.ink} />}
+                  onPress={() => void handlePickOrCapture(true)}
+                  disabled={scanning}
+                  style={styles.halfBtn}
+                  fullWidth
+                />
+                <PillButton
+                  label="相册选图"
+                  variant="soft"
+                  icon={<GalleryIcon size={18} color={colors.ink} />}
+                  onPress={() => void handlePickOrCapture(false)}
+                  disabled={scanning}
+                  style={styles.halfBtn}
+                  fullWidth
+                />
+              </View>
+            </View>
+          </InkCard>
+
+          {/* Time Insertion & Note Section */}
+          <View style={styles.timeRow}>
+            <ClockIcon size={16} color={colors.ink} />
+            <Text style={[styles.timeLabel, { color: colors.ink }]}>
+              插入时间：
+            </Text>
+            <TextInput
+              value={eatenAt}
+              onChangeText={setEatenAt}
+              placeholder="12:25"
+              placeholderTextColor={colors.inkMuted}
+              style={[
+                styles.timeInput,
+                {
+                  color: colors.ink,
+                  borderColor: colors.border,
+                  backgroundColor: colors.card,
+                },
+              ]}
+              maxLength={5}
+            />
+            <Text style={[styles.timePeriod, { color: colors.inkSub }]}>
+              （{MEAL_META[mealType].periodLabel} · 决定列表排序）
+            </Text>
+          </View>
+
+          <View
+            style={[
+              styles.noteBox,
+              {
+                borderColor: colors.border,
+                backgroundColor: colors.card,
+              },
+            ]}>
+            <TextInput
+              value={note}
+              onChangeText={setNote}
+              placeholder="备忘：少放了一半酱汁、只吃了半碗饭..."
+              placeholderTextColor={colors.inkMuted}
+              style={[styles.noteInput, { color: colors.ink }]}
+              multiline
+            />
+          </View>
+
+          {isEdit ? (
+            <PillButton
+              label="删除这条记录"
+              variant="danger"
+              icon={<TrashIcon size={17} color={colors.danger} />}
+              onPress={handleDelete}
+              fullWidth
+              style={styles.deleteBtn}
+            />
+          ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
 
@@ -887,37 +831,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 14,
   },
-  toggleOuter: {
-    position: 'relative',
-    paddingRight: 2,
-    paddingBottom: 3,
-    marginBottom: 14,
-  },
-  toggleShadow: {
-    position: 'absolute',
-    top: 3,
-    left: 2,
-    right: 0,
-    bottom: 0,
-    borderRadius: radii.pill,
-  },
-  toggleBar: {
-    flexDirection: 'row',
-    borderWidth: 2,
-    borderRadius: radii.pill,
-    padding: 3,
-  },
-  toggleItem: {
-    flex: 1,
-    paddingVertical: 9,
-    borderRadius: radii.pill,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  toggleLabel: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
   mealRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -977,6 +890,68 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontWeight: '700',
   },
+  breakdownBox: {
+    marginTop: 10,
+    borderRadius: 12,
+    borderWidth: 1.4,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+  },
+  breakdownHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    marginBottom: 4,
+  },
+  breakdownTitle: {
+    fontSize: 11.5,
+    fontWeight: '700',
+  },
+  breakdownRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+    gap: 8,
+  },
+  breakdownLeft: {
+    flex: 1,
+  },
+  breakdownName: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  breakdownPortion: {
+    fontSize: 11,
+    marginLeft: 10,
+  },
+  breakdownRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+  },
+  breakdownKcalInput: {
+    fontFamily: fontFamilies.numberBold,
+    fontSize: 14,
+    borderWidth: 1.4,
+    borderRadius: 8,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    width: 56,
+    textAlign: 'center',
+  },
+  breakdownUnit: {
+    fontFamily: fontFamilies.numberBold,
+    fontSize: 11,
+  },
+  breakdownDel: {
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+  },
+  breakdownDelText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
   kcalRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -986,14 +961,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'baseline',
     flex: 1,
-  },
-  kcalInputRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    borderWidth: 1.8,
-    borderRadius: 14,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
   },
   bigKcalInput: {
     fontFamily: fontFamilies.number,
@@ -1133,25 +1100,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     flexShrink: 1,
   },
-  multiBox: {
-    marginTop: 10,
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1.5,
-  },
-  multiTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    marginBottom: 4,
-  },
-  multiItem: {
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  splitBtn: {
-    marginTop: 10,
-    alignSelf: 'flex-start',
-  },
   errorBanner: {
     marginTop: 10,
     padding: 10,
@@ -1212,10 +1160,6 @@ const styles = StyleSheet.create({
   },
   noteInput: {
     fontSize: 14,
-  },
-  bmrHint: {
-    fontFamily: fontFamilies.number,
-    fontSize: 22,
   },
   deleteBtn: {
     marginTop: 16,
