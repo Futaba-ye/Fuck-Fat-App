@@ -1,26 +1,26 @@
 {
   "expo": {
-    "name": "calorie-tmp",
-    "slug": "calorie-tmp",
+    "name": "热量差日记",
+    "slug": "calorie-note",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "calorietmp",
-    "userInterfaceStyle": "automatic",
+    "scheme": "calorienote",
+    "userInterfaceStyle": "light",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "bundleIdentifier": "com.calorienote.app",
+      "supportsTablet": false
     },
     "android": {
+      "package": "com.calorienote.app",
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
-        "foregroundImage": "./assets/images/android-icon-foreground.png",
-        "backgroundImage": "./assets/images/android-icon-background.png",
-        "monochromeImage": "./assets/images/android-icon-monochrome.png"
+        "backgroundColor": "#FFEDF1",
+        "foregroundImage": "./assets/images/android-icon-foreground.png"
       },
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "output": "server",
+      "output": "single",
       "favicon": "./assets/images/favicon.png"
     },
     "plugins": [
@@ -28,9 +28,25 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#208AEF",
+          "backgroundColor": "#FFEDF1",
           "image": "./assets/images/splash-icon.png",
-          "imageWidth": 76
+          "imageWidth": 140
+        }
+      ],
+      "expo-sqlite",
+      "expo-secure-store",
+      "expo-sharing",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "允许「热量差日记」访问相册，以便选择美食照片进行 AI 热量识别。",
+          "cameraPermission": "允许「热量差日记」使用相机，以便拍摄美食照片进行 AI 热量识别。"
+        }
+      ],
+      [
+        "expo-notifications",
+        {
+          "color": "#FF96AC"
         }
       ]
     ],
