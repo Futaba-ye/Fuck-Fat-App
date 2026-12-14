@@ -4,6 +4,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { BottomTabBarProps } from 'expo-router/js-tabs';
 import { router } from 'expo-router';
 import Animated, {
+  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withSequence,
@@ -11,8 +12,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import { Bouncy } from '@/motion/Bouncy';
-import { springs, useEffectiveMotion } from '@/motion/springs';
-import { useSettingsStore } from '@/stores/settingsStore';
+import { springs, useMotionEnabled } from '@/motion/springs';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { CalendarIcon, PlusIcon, ProfileIcon, RecordIcon, ReportIcon } from './Icons';
 
@@ -39,8 +39,7 @@ function TabButton({
   onPress: () => void;
 }) {
   const { colors } = useAppTheme();
-  const motionPref = useSettingsStore((s) => s.motionIntensity);
-  const { isReduced } = useEffectiveMotion(motionPref);
+  const { enabled } = useMotionEnabled();
 
   const iconScale = useSharedValue(1);
   const iconRot = useSharedValue(0);
@@ -48,29 +47,46 @@ function TabButton({
   const pillOpacity = useSharedValue(focused ? 1 : 0);
 
   useEffect(() => {
+    cancelAnimation(iconScale);
+    cancelAnimation(iconRot);
+    cancelAnimation(pillScale);
+    cancelAnimation(pillOpacity);
+
+    if (!enabled) {
+      iconScale.set(1);
+      iconRot.set(0);
+      pillScale.set(1);
+      pillOpacity.set(focused ? 1 : 0);
+      return;
+    }
+
     if (focused) {
-      if (isReduced) {
-        pillOpacity.value = withTiming(1, { duration: 140 });
-        pillScale.value = 1;
-      } else {
-        pillOpacity.value = withTiming(1, { duration: 150 });
-        pillScale.value = withSpring(1, springs.cute);
-        iconScale.value = withSequence(
-          withTiming(0.82, { duration: 75 }),
-          withSpring(1.16, springs.cute),
+      pillOpacity.set(0.35);
+      pillScale.set(0.8);
+      pillOpacity.set(withTiming(1, { duration: 150 }));
+      pillScale.set(withSpring(1, springs.cute));
+
+      iconScale.set(
+        withSequence(
+          withTiming(0.8, { duration: 75 }),
+          withSpring(1.18, springs.cute),
           withSpring(1, springs.bouncy)
-        );
-        iconRot.value = withSequence(
-          withTiming(-9, { duration: 80 }),
+        )
+      );
+      iconRot.set(
+        withSequence(
+          withTiming(-10, { duration: 80 }),
           withSpring(6, springs.bouncy),
           withSpring(0, springs.snappy)
-        );
-      }
+        )
+      );
     } else {
-      pillOpacity.value = withTiming(0, { duration: 130 });
-      pillScale.value = withTiming(0.84, { duration: 130 });
+      iconScale.set(withTiming(1, { duration: 120 }));
+      iconRot.set(withTiming(0, { duration: 120 }));
+      pillOpacity.set(withTiming(0, { duration: 130 }));
+      pillScale.set(withTiming(0.84, { duration: 130 }));
     }
-  }, [focused, isReduced, iconScale, iconRot, pillScale, pillOpacity]);
+  }, [focused, enabled, iconScale, iconRot, pillScale, pillOpacity]);
 
   const iconAnim = useAnimatedStyle(() => ({
     transform: [{ scale: iconScale.value }, { rotate: `${iconRot.value}deg` }],
@@ -140,7 +156,6 @@ export function CustomTabBar({ state, emitter, navigateToTab }: BottomTabBarProp
         },
       ]}>
       <View style={styles.row}>
-        {/* Left 2 tabs */}
         {TAB_ITEMS.slice(0, 2).map((item) => (
           <TabButton
             key={item.name}
@@ -150,7 +165,6 @@ export function CustomTabBar({ state, emitter, navigateToTab }: BottomTabBarProp
           />
         ))}
 
-        {/* Raised center "+" button (Telegram / QQ Zone style) */}
         <View style={styles.plusAnchor}>
           <Bouncy
             scaleTo={0.86}
@@ -176,7 +190,6 @@ export function CustomTabBar({ state, emitter, navigateToTab }: BottomTabBarProp
           </Bouncy>
         </View>
 
-        {/* Right 2 tabs */}
         {TAB_ITEMS.slice(2, 4).map((item) => (
           <TabButton
             key={item.name}

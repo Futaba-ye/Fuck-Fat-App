@@ -1,20 +1,20 @@
 import React, { useEffect } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import { useIsFocused } from 'expo-router';
 import Animated, {
+  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
   withSpring,
-  withTiming,
 } from 'react-native-reanimated';
-import { springs, useEffectiveMotion } from '@/motion/springs';
-import { useSettingsStore } from '@/stores/settingsStore';
+import { springs, useMotionEnabled } from '@/motion/springs';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { fontFamilies } from '@/theme/tokens';
 
 export interface BarDatum {
   label: string;
-  value: number | null; // negative = deficit (bar goes down), positive = surplus (bar goes up)
+  value: number | null;
 }
 
 interface DeficitBarChartProps {
@@ -31,19 +31,21 @@ function AnimatedBar({
   maxAbs: number;
 }) {
   const { colors } = useAppTheme();
-  const motionPref = useSettingsStore((s) => s.motionIntensity);
-  const { isReduced } = useEffectiveMotion(motionPref);
+  const { enabled } = useMotionEnabled();
+  const isFocused = useIsFocused();
 
-  const grow = useSharedValue(0);
+  const grow = useSharedValue(enabled ? 0 : 1);
 
   useEffect(() => {
-    grow.value = 0;
-    if (isReduced) {
-      grow.value = withTiming(1, { duration: 150 });
-    } else {
-      grow.value = withDelay(index * 55, withSpring(1, springs.bouncy));
+    cancelAnimation(grow);
+    if (!enabled) {
+      grow.set(1);
+      return;
     }
-  }, [item.value, index, isReduced, grow]);
+    if (!isFocused) return;
+    grow.set(0);
+    grow.set(withDelay(index * 55, withSpring(1, springs.bouncy)));
+  }, [item.value, index, enabled, isFocused, grow]);
 
   const val = item.value;
   const isSurplus = val !== null && val > 0;
@@ -58,7 +60,6 @@ function AnimatedBar({
         ? Math.max(14, Math.round((Math.abs(val) / maxAbs) * maxUp))
         : Math.max(16, Math.round((Math.abs(val) / maxAbs) * maxDown));
 
-  // Alternate cute sakura pink and fresh mint green for deficit bars (just like our approved mockup!)
   const barColor = isSurplus
     ? colors.surplus
     : index % 3 === 1
@@ -72,7 +73,6 @@ function AnimatedBar({
 
   return (
     <View style={styles.barCol}>
-      {/* Upper zone (surplus bars grow upward from 0-line) */}
       <View style={styles.upperZone}>
         {isSurplus ? (
           <View style={styles.upStack}>
@@ -91,10 +91,8 @@ function AnimatedBar({
         ) : null}
       </View>
 
-      {/* Zero line */}
       <View style={[styles.zeroDash, { borderTopColor: colors.border }]} />
 
-      {/* Lower zone (deficit bars grow downward from 0-line) */}
       <View style={styles.lowerZone}>
         {isDeficit ? (
           <View style={styles.downStack}>
@@ -113,7 +111,6 @@ function AnimatedBar({
         ) : null}
       </View>
 
-      {/* X-axis label */}
       <Text style={[styles.axisLabel, { color: colors.inkSub }]} numberOfLines={1}>
         {item.label}
       </Text>

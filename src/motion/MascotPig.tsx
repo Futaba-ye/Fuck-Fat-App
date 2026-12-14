@@ -1,7 +1,9 @@
 import React, { useEffect } from 'react';
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { Image } from 'expo-image';
+import { useIsFocused } from 'expo-router';
 import Animated, {
+  cancelAnimation,
   Easing,
   useAnimatedStyle,
   useSharedValue,
@@ -11,8 +13,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Circle, Line } from 'react-native-svg';
-import { springs, useEffectiveMotion } from './springs';
-import { useSettingsStore } from '@/stores/settingsStore';
+import { springs, useMotionEnabled } from './springs';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { fontFamilies } from '@/theme/tokens';
 
@@ -37,83 +38,94 @@ export function MascotPig({
   animate = true,
 }: MascotPigProps) {
   const { colors } = useAppTheme();
-  const motionPref = useSettingsStore((s) => s.motionIntensity);
-  const { isReduced } = useEffectiveMotion(motionPref);
-  const shouldAnimate = animate && !isReduced;
+  const { enabled } = useMotionEnabled();
+  const isFocused = useIsFocused();
+  const shouldAnimate = animate && enabled && isFocused;
 
   const bobY = useSharedValue(0);
   const tilt = useSharedValue(0);
   const scaleY = useSharedValue(1);
-  const zzzOpacity = useSharedValue(0.4);
+  const zzzOpacity = useSharedValue(0.6);
 
   useEffect(() => {
+    cancelAnimation(bobY);
+    cancelAnimation(tilt);
+    cancelAnimation(scaleY);
+    cancelAnimation(zzzOpacity);
+
     if (!shouldAnimate) {
-      bobY.value = 0;
-      tilt.value = 0;
-      scaleY.value = 1;
+      bobY.set(0);
+      tilt.set(0);
+      scaleY.set(1);
+      zzzOpacity.set(0.8);
       return;
     }
 
     if (mood === 'cheer') {
-      bobY.value = withRepeat(
-        withSequence(
-          withSpring(-10, springs.cute),
-          withSpring(0, springs.bouncy)
-        ),
-        -1,
-        false
+      bobY.set(
+        withRepeat(
+          withSequence(withSpring(-10, springs.cute), withSpring(0, springs.bouncy)),
+          -1,
+          false
+        )
       );
-      tilt.value = withRepeat(
-        withSequence(
-          withTiming(-5, { duration: 220 }),
-          withTiming(5, { duration: 220 }),
-          withTiming(0, { duration: 180 })
-        ),
-        -1,
-        false
+      tilt.set(
+        withRepeat(
+          withSequence(
+            withTiming(-5, { duration: 220 }),
+            withTiming(5, { duration: 220 }),
+            withTiming(0, { duration: 180 })
+          ),
+          -1,
+          false
+        )
       );
     } else if (mood === 'think') {
-      tilt.value = withRepeat(
-        withSequence(
-          withTiming(-4, { duration: 900, easing: Easing.inOut(Easing.ease) }),
-          withTiming(3, { duration: 900, easing: Easing.inOut(Easing.ease) })
-        ),
-        -1,
-        true
+      tilt.set(
+        withRepeat(
+          withSequence(
+            withTiming(-4, { duration: 900, easing: Easing.inOut(Easing.ease) }),
+            withTiming(3, { duration: 900, easing: Easing.inOut(Easing.ease) })
+          ),
+          -1,
+          true
+        )
       );
-      bobY.value = withRepeat(
-        withSequence(
-          withTiming(-2.5, { duration: 900 }),
-          withTiming(0, { duration: 900 })
-        ),
-        -1,
-        true
+      bobY.set(
+        withRepeat(
+          withSequence(withTiming(-2.5, { duration: 900 }), withTiming(0, { duration: 900 })),
+          -1,
+          true
+        )
       );
     } else if (mood === 'sleep') {
-      scaleY.value = withRepeat(
-        withSequence(
-          withTiming(1.04, { duration: 1400, easing: Easing.inOut(Easing.ease) }),
-          withTiming(0.97, { duration: 1400, easing: Easing.inOut(Easing.ease) })
-        ),
-        -1,
-        true
+      scaleY.set(
+        withRepeat(
+          withSequence(
+            withTiming(1.04, { duration: 1400, easing: Easing.inOut(Easing.ease) }),
+            withTiming(0.97, { duration: 1400, easing: Easing.inOut(Easing.ease) })
+          ),
+          -1,
+          true
+        )
       );
-      zzzOpacity.value = withRepeat(
-        withSequence(
-          withTiming(1, { duration: 1200 }),
-          withTiming(0.3, { duration: 1200 })
-        ),
-        -1,
-        true
+      zzzOpacity.set(
+        withRepeat(
+          withSequence(withTiming(1, { duration: 1200 }), withTiming(0.3, { duration: 1200 })),
+          -1,
+          true
+        )
       );
     } else if (mood === 'idle') {
-      bobY.value = withRepeat(
-        withSequence(
-          withTiming(-3, { duration: 1100, easing: Easing.inOut(Easing.ease) }),
-          withTiming(0, { duration: 1100, easing: Easing.inOut(Easing.ease) })
-        ),
-        -1,
-        true
+      bobY.set(
+        withRepeat(
+          withSequence(
+            withTiming(-3, { duration: 1100, easing: Easing.inOut(Easing.ease) }),
+            withTiming(0, { duration: 1100, easing: Easing.inOut(Easing.ease) })
+          ),
+          -1,
+          true
+        )
       );
     }
   }, [mood, shouldAnimate, bobY, tilt, scaleY, zzzOpacity]);
@@ -143,7 +155,6 @@ export function MascotPig({
         autoplay={shouldAnimate}
       />
 
-      {/* Cute tiny round glasses for AI diagnosis / thinking mood */}
       {mood === 'think' ? (
         <Svg
           width={imgSize}
@@ -198,7 +209,10 @@ export function MascotPig({
       {mood === 'cheer' && shouldAnimate ? (
         <Image
           source={PARTY_ANIMATED}
-          style={[styles.sideSticker, { width: size * 0.42, height: size * 0.42, left: -size * 0.28 }]}
+          style={[
+            styles.sideSticker,
+            { width: size * 0.42, height: size * 0.42, left: -size * 0.28 },
+          ]}
           contentFit="contain"
           autoplay
         />
@@ -209,7 +223,10 @@ export function MascotPig({
       {mood === 'cheer' && shouldAnimate ? (
         <Image
           source={HEART_ANIMATED}
-          style={[styles.sideSticker, { width: size * 0.36, height: size * 0.36, right: -size * 0.22, top: -4 }]}
+          style={[
+            styles.sideSticker,
+            { width: size * 0.36, height: size * 0.36, right: -size * 0.22, top: -4 },
+          ]}
           contentFit="contain"
           autoplay
         />

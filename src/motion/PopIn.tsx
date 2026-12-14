@@ -1,14 +1,15 @@
 import React, { useEffect } from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
+import { useIsFocused } from 'expo-router';
 import Animated, {
+  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { reducedTiming, useEffectiveMotion } from './springs';
-import { useSettingsStore } from '@/stores/settingsStore';
+import { useMotionEnabled } from './springs';
 
 interface PopInProps {
   children: React.ReactNode;
@@ -16,6 +17,7 @@ interface PopInProps {
   style?: StyleProp<ViewStyle>;
   fromScale?: number;
   offsetY?: number;
+  replayOnFocus?: boolean;
 }
 
 export function PopIn({
@@ -23,26 +25,51 @@ export function PopIn({
   delay = 0,
   style,
   fromScale = 0.88,
-  offsetY = 12,
+  offsetY = 14,
+  replayOnFocus = true,
 }: PopInProps) {
-  const motionPref = useSettingsStore((s) => s.motionIntensity);
-  const { isReduced, bouncySpring } = useEffectiveMotion(motionPref);
+  const { enabled, bouncySpring } = useMotionEnabled();
+  const isFocused = useIsFocused();
 
-  const opacity = useSharedValue(0);
-  const scale = useSharedValue(isReduced ? 1 : fromScale);
-  const translateY = useSharedValue(isReduced ? 0 : offsetY);
+  const opacity = useSharedValue(enabled ? 0 : 1);
+  const scale = useSharedValue(enabled ? fromScale : 1);
+  const translateY = useSharedValue(enabled ? offsetY : 0);
 
   useEffect(() => {
-    if (isReduced) {
-      opacity.value = withDelay(delay, withTiming(1, reducedTiming));
-      scale.value = 1;
-      translateY.value = 0;
-    } else {
-      opacity.value = withDelay(delay, withTiming(1, { duration: 180 }));
-      scale.value = withDelay(delay, withSpring(1, bouncySpring));
-      translateY.value = withDelay(delay, withSpring(0, bouncySpring));
+    cancelAnimation(opacity);
+    cancelAnimation(scale);
+    cancelAnimation(translateY);
+
+    if (!enabled) {
+      opacity.set(1);
+      scale.set(1);
+      translateY.set(0);
+      return;
     }
-  }, [delay, isReduced, bouncySpring, opacity, scale, translateY]);
+
+    if (replayOnFocus && !isFocused) {
+      return;
+    }
+
+    opacity.set(0);
+    scale.set(fromScale);
+    translateY.set(offsetY);
+
+    opacity.set(withDelay(delay, withTiming(1, { duration: 190 })));
+    scale.set(withDelay(delay, withSpring(1, bouncySpring)));
+    translateY.set(withDelay(delay, withSpring(0, bouncySpring)));
+  }, [
+    delay,
+    enabled,
+    isFocused,
+    replayOnFocus,
+    fromScale,
+    offsetY,
+    bouncySpring,
+    opacity,
+    scale,
+    translateY,
+  ]);
 
   const animStyle = useAnimatedStyle(() => ({
     opacity: opacity.value,

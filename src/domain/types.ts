@@ -34,6 +34,7 @@ export interface NewFoodEntryInput {
 export interface DayLog {
   date: string; // YYYY-MM-DD
   activityKcal: number | null; // TDEE incremental active burn; null = not entered yet
+  hideDiff?: boolean; // hide daily calorie diff in calendar & summaries when burn is uncertain
   updatedAt: string;
 }
 
@@ -50,7 +51,9 @@ export interface DaySummary {
   bmr: number;
   activity: number | null;
   burn: number;
-  diff: number | null; // intake - burn; null if neither intake nor activity logged
+  diff: number | null; // intake - burn; null if empty OR hideDiff is true
+  rawDiff: number | null; // underlying intake - burn even when hidden
+  hideDiff: boolean;
   activityMissing: boolean;
   entryCount: number;
 }
@@ -61,6 +64,7 @@ export interface MonthSummary {
   avgDiff: number;
   onTargetDays: number;
   recordedDays: number;
+  hiddenDays: number;
 }
 
 export interface AiScanItem {

@@ -1,5 +1,5 @@
 import * as SQLite from 'expo-sqlite';
-import { DB_NAME, DB_VERSION, MIGRATION_V1_SQL } from './schema';
+import { DB_NAME, DB_VERSION, MIGRATION_V1_SQL, MIGRATION_V2_SQL } from './schema';
 import type { CalorieDb, SaveAiReportInput } from './types';
 import { DEFAULT_BMR, resolveBmrForDate, summarizeDay } from '@/domain/calories';
 import { getMonthDateStrings } from '@/domain/dates';
@@ -42,6 +42,7 @@ interface RawBmrRow {
 interface RawDayLogRow {
   date: string;
   activity_kcal: number | null;
+  hide_diff?: number | null;
   updated_at: string;
 }
 
@@ -86,6 +87,7 @@ function mapDayLogRow(row: RawDayLogRow): DayLog {
   return {
     date: row.date,
     activityKcal: row.activity_kcal,
+    hideDiff: Boolean(row.hide_diff),
     updatedAt: row.updated_at,
   };
 }
@@ -126,8 +128,15 @@ export const db: CalorieDb = {
       const verRow = await conn.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
       const currentVer = verRow?.user_version ?? 0;
 
-      if (currentVer < DB_VERSION) {
+      if (currentVer === 0) {
         await conn.execAsync(MIGRATION_V1_SQL);
+        await conn.execAsync(`PRAGMA user_version = ${DB_VERSION};`);
+      } else if (currentVer < 2) {
+        try {
+          await conn.execAsync(MIGRATION_V2_SQL);
+        } catch {
+          // column may already exist
+        }
         await conn.execAsync(`PRAGMA user_version = ${DB_VERSION};`);
       }
 
@@ -216,7 +225,7 @@ export const db: CalorieDb = {
   async getDayLog(date) {
     const conn = await getSqlite();
     const row = await conn.getFirstAsync<RawDayLogRow>(
-      'SELECT date, activity_kcal, updated_at FROM day_logs WHERE date = ?',
+      'SELECT date, activity_kcal, hide_diff, updated_at FROM day_logs WHERE date = ?',
       date
     );
     return row ? mapDayLogRow(row) : null;
@@ -224,16 +233,36 @@ export const db: CalorieDb = {
 
   async setDayActivity(date, activityKcal) {
     const conn = await getSqlite();
+    const existing = await this.getDayLog(date);
     const nowIso = new Date().toISOString();
     const val = activityKcal === null ? null : Math.max(0, Math.round(activityKcal));
+    const hideInt = existing?.hideDiff ? 1 : 0;
     await conn.runAsync(
-      `INSERT INTO day_logs (date, activity_kcal, updated_at) VALUES (?, ?, ?)
+      `INSERT INTO day_logs (date, activity_kcal, hide_diff, updated_at) VALUES (?, ?, ?, ?)
        ON CONFLICT(date) DO UPDATE SET activity_kcal = excluded.activity_kcal, updated_at = excluded.updated_at`,
       date,
       val,
+      hideInt,
       nowIso
     );
-    return { date, activityKcal: val, updatedAt: nowIso };
+    return { date, activityKcal: val, hideDiff: Boolean(hideInt), updatedAt: nowIso };
+  },
+
+  async setDayHideDiff(date, hideDiff) {
+    const conn = await getSqlite();
+    const existing = await this.getDayLog(date);
+    const nowIso = new Date().toISOString();
+    const hideInt = hideDiff ? 1 : 0;
+    const activityVal = existing?.activityKcal ?? null;
+    await conn.runAsync(
+      `INSERT INTO day_logs (date, activity_kcal, hide_diff, updated_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT(date) DO UPDATE SET hide_diff = excluded.hide_diff, updated_at = excluded.updated_at`,
+      date,
+      activityVal,
+      hideInt,
+      nowIso
+    );
+    return { date, activityKcal: activityVal, hideDiff, updatedAt: nowIso };
   },
 
   async getFoodEntriesByDate(date) {
@@ -337,7 +366,13 @@ export const db: CalorieDb = {
       this.getBmrForDate(date),
       this.getDayLog(date),
     ]);
-    return summarizeDay(date, entries, bmr, dayLog?.activityKcal ?? null);
+    return summarizeDay(
+      date,
+      entries,
+      bmr,
+      dayLog?.activityKcal ?? null,
+      Boolean(dayLog?.hideDiff)
+    );
   },
 
   async getRangeDaySummaries(dates) {
@@ -351,7 +386,7 @@ export const db: CalorieDb = {
       this.getBmrHistory(),
       this.getFoodEntriesInRange(start, end),
       conn.getAllAsync<RawDayLogRow>(
-        'SELECT date, activity_kcal, updated_at FROM day_logs WHERE date >= ? AND date <= ?',
+        'SELECT date, activity_kcal, hide_diff, updated_at FROM day_logs WHERE date >= ? AND date <= ?',
         start,
         end
       ),
@@ -363,14 +398,16 @@ export const db: CalorieDb = {
       if (list) list.push(e);
       else entriesByDate.set(e.date, [e]);
     }
-    const logByDate = new Map<string, number | null>();
-    for (const l of dayLogs) logByDate.set(l.date, l.activity_kcal);
+    const logByDate = new Map<string, RawDayLogRow>();
+    for (const l of dayLogs) logByDate.set(l.date, l);
 
     return dates.map((date) => {
       const bmr = resolveBmrForDate(bmrHistory, date, DEFAULT_BMR);
       const dayEntries = entriesByDate.get(date) ?? [];
-      const activity = logByDate.has(date) ? (logByDate.get(date) ?? null) : null;
-      return summarizeDay(date, dayEntries, bmr, activity);
+      const row = logByDate.get(date);
+      const activity = row ? row.activity_kcal : null;
+      const hideDiff = Boolean(row?.hide_diff);
+      return summarizeDay(date, dayEntries, bmr, activity, hideDiff);
     });
   },
 
@@ -477,9 +514,10 @@ export const db: CalorieDb = {
 
       for (const l of payload.dayLogs ?? []) {
         await conn.runAsync(
-          'INSERT OR REPLACE INTO day_logs (date, activity_kcal, updated_at) VALUES (?, ?, ?)',
+          'INSERT OR REPLACE INTO day_logs (date, activity_kcal, hide_diff, updated_at) VALUES (?, ?, ?, ?)',
           l.date,
           l.activityKcal ?? null,
+          l.hideDiff ? 1 : 0,
           l.updatedAt || new Date().toISOString()
         );
       }

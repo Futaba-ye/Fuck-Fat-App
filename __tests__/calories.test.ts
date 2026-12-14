@@ -62,14 +62,20 @@ describe('summarizeDay & summarizeMonth', () => {
     expect(isOnTarget(empty.diff, -400)).toBe(false);
   });
 
-  it('only counts recorded days in monthly totals and averages', () => {
+  it('only counts visible recorded days in monthly totals and excludes hidden uncertain days', () => {
     const days = [
-      summarizeDay('2026-12-01', [{ kcal: 1500 }], 1450, 550), // -500 (on target)
-      summarizeDay('2026-12-02', [{ kcal: 2100 }], 1450, 450), // +200 (surplus)
-      summarizeDay('2026-12-03', [], 1450, null), // empty (ignored)
+      summarizeDay('2026-12-01', [{ kcal: 1500 }], 1450, 550, false), // -500 (on target)
+      summarizeDay('2026-12-02', [{ kcal: 2100 }], 1450, 450, false), // +200 (surplus)
+      summarizeDay('2026-12-03', [], 1450, null, false), // empty (ignored)
+      summarizeDay('2026-12-04', [{ kcal: 1800 }], 1450, null, true), // hidden uncertain day (excluded!)
     ];
+    expect(days[3].hideDiff).toBe(true);
+    expect(days[3].diff).toBeNull();
+    expect(days[3].rawDiff).toBe(350);
+
     const month = summarizeMonth('2026-12', days, -400);
     expect(month.recordedDays).toBe(2);
+    expect(month.hiddenDays).toBe(1);
     expect(month.totalDiff).toBe(-300);
     expect(month.avgDiff).toBe(-150);
     expect(month.onTargetDays).toBe(1);

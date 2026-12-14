@@ -252,13 +252,15 @@ export default function CalendarScreen() {
                   }
 
                   const daySum = summaryMap.get(cell.date);
-                  const hasDiff = daySum && daySum.diff !== null;
-                  const diff = daySum?.diff ?? null;
+                  const isHidden = Boolean(daySum?.hideDiff);
+                  const hasDiff = daySum && daySum.diff !== null && !isHidden;
+                  const diff = isHidden ? null : (daySum?.diff ?? null);
                   const isHighlighted = cell.date === selectedDate || (selectedDate === '' && cell.date === today);
                   const isToday = cell.date === today;
 
-                  const diffColor =
-                    diff === null
+                  const diffColor = isHidden
+                    ? colors.inkMuted
+                    : diff === null
                       ? colors.inkMuted
                       : diff < 0
                         ? colors.deficit
@@ -299,15 +301,23 @@ export default function CalendarScreen() {
                               <Text
                                 style={[
                                   styles.stickerDiff,
-                                  { color: diff !== null && diff > 0 ? colors.surplus : colors.deficit },
+                                  {
+                                    color: isHidden
+                                      ? colors.inkSub
+                                      : diff !== null && diff > 0
+                                        ? colors.surplus
+                                        : colors.deficit,
+                                  },
                                 ]}
                                 numberOfLines={1}>
-                                {diff !== null
-                                  ? `${diff > 0 ? '+' : ''}${diff}`
-                                  : '-'}
+                                {isHidden
+                                  ? '已隐藏'
+                                  : diff !== null
+                                    ? `${diff > 0 ? '+' : ''}${diff}`
+                                    : '-'}
                               </Text>
                               <Text style={[styles.stickerUnit, { color: colors.ink }]}>
-                                kcal
+                                {isHidden ? '待定' : 'kcal'}
                               </Text>
                             </View>
                           </View>
@@ -318,7 +328,7 @@ export default function CalendarScreen() {
                                 style={[
                                   styles.dayNum,
                                   {
-                                    color: hasDiff || isToday ? colors.ink : colors.inkMuted,
+                                    color: hasDiff || isHidden || isToday ? colors.ink : colors.inkMuted,
                                     fontWeight: isToday ? '800' : '700',
                                   },
                                 ]}>
@@ -333,13 +343,21 @@ export default function CalendarScreen() {
                                 />
                               ) : null}
                             </View>
-                            <Text
-                              style={[styles.diffNum, { color: diffColor }]}
-                              numberOfLines={1}>
-                              {diff !== null
-                                ? `${diff > 0 ? '+' : ''}${diff}`
-                                : '-'}
-                            </Text>
+                            {isHidden ? (
+                              <Text
+                                style={[styles.hiddenMini, { color: colors.inkMuted }]}
+                                numberOfLines={1}>
+                                已隐藏
+                              </Text>
+                            ) : (
+                              <Text
+                                style={[styles.diffNum, { color: diffColor }]}
+                                numberOfLines={1}>
+                                {diff !== null
+                                  ? `${diff > 0 ? '+' : ''}${diff}`
+                                  : '-'}
+                              </Text>
+                            )}
                           </View>
                         )}
                       </Bouncy>
@@ -365,9 +383,11 @@ export default function CalendarScreen() {
               <FlameIcon size={20} color={colors.ink} fill={colors.accent} />
               <Text style={[styles.previewText, { color: colors.ink }]} numberOfLines={1}>
                 {formatCnMonthDay(previewDate)}{' '}
-                {previewSummary && previewSummary.diff !== null
-                  ? `热量差 ${previewSummary.diff > 0 ? '+' : ''}${previewSummary.diff} kcal`
-                  : '暂无热量记录'}
+                {previewSummary?.hideDiff
+                  ? '热量差已隐藏'
+                  : previewSummary && previewSummary.diff !== null
+                    ? `热量差 ${previewSummary.diff > 0 ? '+' : ''}${previewSummary.diff} kcal`
+                    : '暂无热量记录'}
               </Text>
             </View>
             <Bouncy onPress={() => router.push(`/day/${previewDate}`)}>
@@ -534,6 +554,11 @@ const styles = StyleSheet.create({
     fontFamily: fontFamilies.numberBold,
     fontSize: 11.5,
     marginTop: 2,
+  },
+  hiddenMini: {
+    fontSize: 9.5,
+    fontWeight: '700',
+    marginTop: 3,
   },
   stickerWrap: {
     position: 'relative',

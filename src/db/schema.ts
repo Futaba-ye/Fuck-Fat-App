@@ -1,5 +1,5 @@
 export const DB_NAME = 'calorie-note.db';
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 
 export const MIGRATION_V1_SQL = `
 PRAGMA journal_mode = WAL;
@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS bmr_history (
 CREATE TABLE IF NOT EXISTS day_logs (
   date TEXT PRIMARY KEY NOT NULL,
   activity_kcal INTEGER,
+  hide_diff INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL
 );
 
@@ -49,4 +50,8 @@ CREATE TABLE IF NOT EXISTS ai_reports (
   content TEXT NOT NULL,
   created_at TEXT NOT NULL
 );
+`;
+
+export const MIGRATION_V2_SQL = `
+ALTER TABLE day_logs ADD COLUMN hide_diff INTEGER NOT NULL DEFAULT 0;
 `;

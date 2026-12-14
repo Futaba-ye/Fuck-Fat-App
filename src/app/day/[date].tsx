@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Switch, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { PaperBackground } from '@/components/PaperBackground';
@@ -12,6 +12,7 @@ import { Bouncy } from '@/motion/Bouncy';
 import { PopIn } from '@/motion/PopIn';
 import { RollingNumber } from '@/motion/RollingNumber';
 import { MascotPig } from '@/motion/MascotPig';
+import { triggerHaptic } from '@/motion/springs';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { fontFamilies } from '@/theme/tokens';
 import { db } from '@/db';
@@ -27,9 +28,16 @@ export default function DailyReportScreen() {
   const { colors } = useAppTheme();
   const insets = useSafeAreaInsets();
   const dataVersion = useSettingsStore((s) => s.dataVersion);
+  const bumpDataVersion = useSettingsStore((s) => s.bumpDataVersion);
 
   const [summary, setSummary] = useState<DaySummary | null>(null);
   const [entries, setEntries] = useState<FoodEntry[]>([]);
+
+  const handleToggleHideDiff = async (next: boolean) => {
+    await db.setDayHideDiff(targetDate, next);
+    bumpDataVersion();
+    triggerHaptic('light');
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -140,10 +148,18 @@ export default function DailyReportScreen() {
                 <View
                   style={[
                     styles.highlighterStroke,
-                    { backgroundColor: colors.accent },
+                    {
+                      backgroundColor: summary?.hideDiff
+                        ? colors.accentSoft
+                        : colors.accent,
+                    },
                   ]}
                 />
-                {diffVal === null ? (
+                {summary?.hideDiff ? (
+                  <Text style={[styles.heroEmpty, { color: colors.inkSub }]}>
+                    已隐藏（消耗待定）
+                  </Text>
+                ) : diffVal === null ? (
                   <Text style={[styles.heroEmpty, { color: colors.ink }]}>
                     暂无记录
                   </Text>
@@ -158,6 +174,11 @@ export default function DailyReportScreen() {
                   />
                 )}
               </View>
+              {summary?.hideDiff ? (
+                <Text style={[styles.hiddenHint, { color: colors.inkSub }]}>
+                  该日已从日历展示和月度统计中排除，饮食记录不受影响
+                </Text>
+              ) : null}
 
               <View
                 style={[
@@ -275,6 +296,7 @@ export default function DailyReportScreen() {
               }
               kcal={summary?.activity ?? 0}
               showEditIcon
+              showDivider
               onPress={() =>
                 router.push({
                   pathname: '/entry/new',
@@ -282,6 +304,22 @@ export default function DailyReportScreen() {
                 })
               }
             />
+            <View style={styles.hideToggleRow}>
+              <View style={styles.hideToggleLeft}>
+                <Text style={[styles.hideToggleTitle, { color: colors.ink }]}>
+                  🙈 消耗不确定，隐藏当日热量差
+                </Text>
+                <Text style={[styles.hideToggleSub, { color: colors.inkSub }]}>
+                  开启后日历隐藏当日差值，不计入月均热量差
+                </Text>
+              </View>
+              <Switch
+                value={Boolean(summary?.hideDiff)}
+                onValueChange={(v) => void handleToggleHideDiff(v)}
+                trackColor={{ false: colors.divider, true: colors.accent }}
+                thumbColor={colors.ink}
+              />
+            </View>
           </InkCard>
         </PopIn>
 
@@ -455,5 +493,28 @@ const styles = StyleSheet.create({
   },
   footerAction: {
     marginTop: 14,
+  },
+  hiddenHint: {
+    fontSize: 11.5,
+    marginBottom: 4,
+    textAlign: 'center',
+  },
+  hideToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 10,
+    gap: 10,
+  },
+  hideToggleLeft: {
+    flex: 1,
+  },
+  hideToggleTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
+  },
+  hideToggleSub: {
+    fontSize: 11,
+    marginTop: 2,
   },
 });

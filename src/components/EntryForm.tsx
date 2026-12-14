@@ -14,6 +14,7 @@ import { router } from 'expo-router';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
 import Animated, {
+  cancelAnimation,
   Easing,
   useAnimatedStyle,
   useSharedValue,
@@ -35,7 +36,8 @@ import {
 import { Bouncy } from '@/motion/Bouncy';
 import { MascotPig } from '@/motion/MascotPig';
 import { SparkleBurst } from '@/motion/SparkleBurst';
-import { triggerHaptic } from '@/motion/springs';
+import { SlideSheet } from '@/motion/SlideSheet';
+import { triggerHaptic, useMotionEnabled } from '@/motion/springs';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { fontFamilies, radii } from '@/theme/tokens';
 import { db } from '@/db';
@@ -73,6 +75,7 @@ export function EntryForm({
   initialMode = 'intake',
 }: EntryFormProps) {
   const { colors } = useAppTheme();
+  const { enabled: animationsEnabled } = useMotionEnabled();
   const insets = useSafeAreaInsets();
   const aiSettings = useSettingsStore((s) => s.ai);
   const bumpDataVersion = useSettingsStore((s) => s.bumpDataVersion);
@@ -107,6 +110,7 @@ export function EntryForm({
   const [activityText, setActivityText] = useState('');
   const [dayBmr, setDayBmr] = useState(1450);
   const [saving, setSaving] = useState(false);
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
 
   // Scanning laser animation
   const scanLineY = useSharedValue(0);
@@ -131,28 +135,34 @@ export function EntryForm({
   }, [targetDate]);
 
   useEffect(() => {
-    if (scanning) {
-      scanLineY.value = withRepeat(
-        withSequence(
-          withTiming(1, { duration: 1100, easing: Easing.inOut(Easing.ease) }),
-          withTiming(0, { duration: 1100, easing: Easing.inOut(Easing.ease) })
-        ),
-        -1,
-        false
+    cancelAnimation(scanLineY);
+    cancelAnimation(bracketScale);
+    if (scanning && animationsEnabled) {
+      scanLineY.set(
+        withRepeat(
+          withSequence(
+            withTiming(1, { duration: 1100, easing: Easing.inOut(Easing.ease) }),
+            withTiming(0, { duration: 1100, easing: Easing.inOut(Easing.ease) })
+          ),
+          -1,
+          false
+        )
       );
-      bracketScale.value = withRepeat(
-        withSequence(
-          withTiming(1.05, { duration: 600 }),
-          withTiming(0.97, { duration: 600 })
-        ),
-        -1,
-        true
+      bracketScale.set(
+        withRepeat(
+          withSequence(
+            withTiming(1.05, { duration: 600 }),
+            withTiming(0.97, { duration: 600 })
+          ),
+          -1,
+          true
+        )
       );
     } else {
-      scanLineY.value = 0;
-      bracketScale.value = 1;
+      scanLineY.set(0);
+      bracketScale.set(1);
     }
-  }, [scanning, scanLineY, bracketScale]);
+  }, [scanning, animationsEnabled, scanLineY, bracketScale]);
 
   const scanLineStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: scanLineY.value * 165 }],
@@ -350,20 +360,17 @@ export function EntryForm({
 
   const handleDelete = () => {
     if (!existingEntry) return;
-    const doDelete = async () => {
-      await db.deleteFoodEntry(existingEntry.id);
-      bumpDataVersion();
-      triggerHaptic('warning');
-      router.back();
-    };
-    if (Platform.OS === 'web') {
-      void doDelete();
-      return;
-    }
-    Alert.alert('删除记录', `确定要删除「${existingEntry.name}」吗？`, [
-      { text: '取消', style: 'cancel' },
-      { text: '删除', style: 'destructive', onPress: () => void doDelete() },
-    ]);
+    triggerHaptic('warning');
+    setConfirmDeleteOpen(true);
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!existingEntry) return;
+    setConfirmDeleteOpen(false);
+    await db.deleteFoodEntry(existingEntry.id);
+    bumpDataVersion();
+    triggerHaptic('warning');
+    router.back();
   };
 
   return (
@@ -858,6 +865,33 @@ export function EntryForm({
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <SlideSheet
+        visible={confirmDeleteOpen}
+        onClose={() => setConfirmDeleteOpen(false)}>
+        <Text style={[styles.confirmTitle, { color: colors.danger }]}>
+          确认删除这条记录？
+        </Text>
+        <Text style={[styles.confirmDesc, { color: colors.inkSub }]}>
+          将删除「{existingEntry?.name}」（{existingEntry?.kcal} kcal），删除后无法恢复。
+        </Text>
+        <View style={styles.cameraBtnRow}>
+          <PillButton
+            label="取消"
+            variant="outline"
+            onPress={() => setConfirmDeleteOpen(false)}
+            style={styles.halfBtn}
+            fullWidth
+          />
+          <PillButton
+            label="确认删除"
+            variant="danger"
+            onPress={() => void handleConfirmDelete()}
+            style={styles.halfBtn}
+            fullWidth
+          />
+        </View>
+      </SlideSheet>
     </PaperBackground>
   );
 }
@@ -1242,5 +1276,15 @@ const styles = StyleSheet.create({
   },
   deleteBtn: {
     marginTop: 16,
+  },
+  confirmTitle: {
+    fontFamily: fontFamilies.comic,
+    fontSize: 20,
+    marginBottom: 6,
+  },
+  confirmDesc: {
+    fontSize: 13,
+    lineHeight: 19,
+    marginBottom: 14,
   },
 });

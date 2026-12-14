@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
+  Platform,
   ScrollView,
   StyleSheet,
   Switch,
@@ -13,26 +14,33 @@ import { router, useFocusEffect } from 'expo-router';
 import { PaperBackground } from '@/components/PaperBackground';
 import { InkCard } from '@/components/InkCard';
 import { PillButton } from '@/components/PillButton';
-import { CheckIcon, ChevronRightIcon, SparkleIcon } from '@/components/Icons';
+import { CheckIcon, ChevronRightIcon, PencilIcon, SparkleIcon } from '@/components/Icons';
 import { Bouncy } from '@/motion/Bouncy';
 import { PopIn } from '@/motion/PopIn';
 import { MascotPig } from '@/motion/MascotPig';
 import { SlideSheet } from '@/motion/SlideSheet';
-import { triggerHaptic, type MotionIntensity } from '@/motion/springs';
+import { triggerHaptic } from '@/motion/springs';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { fontFamilies, radii } from '@/theme/tokens';
 import { db } from '@/db';
 import {
-  saveMotionIntensity,
+  saveAnimationsEnabled,
   saveProfilePatch,
 } from '@/db/hydrateSettings';
 import { useSettingsStore } from '@/stores/settingsStore';
-import { syncDailyReminder } from '@/services/notifications';
+import {
+  formatReminderTime,
+  getReminderPermissionStatus,
+  openSystemNotificationSettings,
+  syncDailyReminder,
+  type ReminderPermissionState,
+} from '@/services/notifications';
 
-const MOTION_OPTIONS: { value: MotionIntensity; label: string }[] = [
-  { value: 'cute', label: '可爱弹跳' },
-  { value: 'standard', label: '标准' },
-  { value: 'reduced', label: '减少动效' },
+const REMINDER_PRESETS = [
+  { label: '午饭 12:30', hour: 12, minute: 30 },
+  { label: '晚饭 19:30', hour: 19, minute: 30 },
+  { label: '睡前 21:00', hour: 21, minute: 0 },
+  { label: '查漏 22:00', hour: 22, minute: 0 },
 ];
 
 export default function ProfileScreen() {
@@ -40,8 +48,9 @@ export default function ProfileScreen() {
   const insets = useSafeAreaInsets();
   const profile = useSettingsStore((s) => s.profile);
   const defaultBmr = useSettingsStore((s) => s.defaultBmr);
-  const motionIntensity = useSettingsStore((s) => s.motionIntensity);
+  const animationsEnabled = useSettingsStore((s) => s.animationsEnabled);
   const dataVersion = useSettingsStore((s) => s.dataVersion);
+  const showReminderBanner = useSettingsStore((s) => s.showReminderBanner);
 
   const [recordedDays, setRecordedDays] = useState(0);
   const [editProfileOpen, setEditProfileOpen] = useState(false);
@@ -50,11 +59,25 @@ export default function ProfileScreen() {
   const [targetWeightDraft, setTargetWeightDraft] = useState(String(profile.targetWeight));
   const [dailyTargetDraft, setDailyTargetDraft] = useState(String(profile.dailyTarget));
 
+  // Reminder custom time & permission sheet state
+  const [reminderSheetOpen, setReminderSheetOpen] = useState(false);
+  const [hourDraft, setHourDraft] = useState(profile.reminderHour);
+  const [minuteDraft, setMinuteDraft] = useState(profile.reminderMinute);
+  const [permState, setPermState] = useState<ReminderPermissionState>('undetermined');
+  const [reminderStatusMsg, setReminderStatusMsg] = useState<string | null>(null);
+  const [reminderBusy, setReminderBusy] = useState(false);
+
   useFocusEffect(
     useCallback(() => {
       let active = true;
-      void db.getRecordedDaysCount().then((cnt) => {
-        if (active) setRecordedDays(cnt);
+      void Promise.all([
+        db.getRecordedDaysCount(),
+        getReminderPermissionStatus(),
+      ]).then(([cnt, perm]) => {
+        if (active) {
+          setRecordedDays(cnt);
+          setPermState(perm);
+        }
       });
       return () => {
         active = false;
@@ -94,18 +117,88 @@ export default function ProfileScreen() {
     triggerHaptic('success');
   };
 
+  const openReminderSheet = async () => {
+    setHourDraft(profile.reminderHour);
+    setMinuteDraft(profile.reminderMinute);
+    setReminderStatusMsg(null);
+    const perm = await getReminderPermissionStatus();
+    setPermState(perm);
+    setReminderSheetOpen(true);
+  };
+
   const handleToggleReminder = async (next: boolean) => {
-    const res = await syncDailyReminder(next, profile.reminderHour, profile.reminderMinute);
-    if (!res.ok) {
-      Alert.alert('无法开启提醒', res.message ?? '请检查系统通知权限');
-      return;
-    }
-    await saveProfilePatch({ reminderEnabled: next });
-    triggerHaptic('light');
-    if (res.message) {
-      Alert.alert('每日提醒', res.message);
+    setReminderBusy(true);
+    try {
+      const res = await syncDailyReminder(next, profile.reminderHour, profile.reminderMinute);
+      const latestPerm = await getReminderPermissionStatus();
+      setPermState(latestPerm);
+
+      if (!res.ok) {
+        setReminderStatusMsg(res.message);
+        setHourDraft(profile.reminderHour);
+        setMinuteDraft(profile.reminderMinute);
+        setReminderSheetOpen(true);
+        return;
+      }
+
+      await saveProfilePatch({ reminderEnabled: next });
+      triggerHaptic('success');
+      if (next) {
+        showReminderBanner(
+          `🐷 已开启每日 ${formatReminderTime(profile.reminderHour, profile.reminderMinute)} 提醒`,
+          '届时小猪会准时弹窗提醒你记录今日热量差～'
+        );
+      }
+    } finally {
+      setReminderBusy(false);
     }
   };
+
+  const handleSaveReminderTime = async () => {
+    setReminderBusy(true);
+    setReminderStatusMsg(null);
+    try {
+      const res = await syncDailyReminder(true, hourDraft, minuteDraft);
+      const latestPerm = await getReminderPermissionStatus();
+      setPermState(latestPerm);
+
+      if (!res.ok) {
+        setReminderStatusMsg(res.message);
+        return;
+      }
+
+      await saveProfilePatch({
+        reminderEnabled: true,
+        reminderHour: hourDraft,
+        reminderMinute: minuteDraft,
+      });
+      setReminderSheetOpen(false);
+      triggerHaptic('success');
+      showReminderBanner(
+        `⏰ 提醒时间已设为 ${formatReminderTime(hourDraft, minuteDraft)}`,
+        '到点时手机会推送提醒，应用内也会弹出可爱小猪通知框！'
+      );
+    } finally {
+      setReminderBusy(false);
+    }
+  };
+
+  const adjustHour = (delta: number) => {
+    setHourDraft((h) => (h + delta + 24) % 24);
+  };
+
+  const adjustMinute = (delta: number) => {
+    setMinuteDraft((m) => (m + delta + 60) % 60);
+  };
+
+  const permLabel =
+    permState === 'granted'
+      ? '已开启通知权限'
+      : permState === 'denied'
+        ? '系统通知权限被拒绝'
+        : permState === 'web'
+          ? '浏览器预览模式（手机端支持系统推送）'
+          : '保存时将自动请求手机通知权限';
 
   return (
     <PaperBackground variant="plain">
@@ -214,7 +307,7 @@ export default function ProfileScreen() {
                   </View>
                 </View>
                 <Text style={[styles.bmrHelper, { color: colors.inkSub }]}>
-                  注：修改后仅影响今天及之后的记录，不影响历史数据
+                  内置科学 BMR 计算公式 · 修改仅影响今天及之后记录
                 </Text>
               </View>
             </Bouncy>
@@ -246,7 +339,6 @@ export default function ProfileScreen() {
             </View>
 
             <View style={styles.themeRow}>
-              {/* Active Pink Piggy Theme */}
               <View
                 style={[
                   styles.themeCard,
@@ -278,10 +370,12 @@ export default function ProfileScreen() {
                 </Text>
               </View>
 
-              {/* Deferred Yellow / Green Theme */}
               <Bouncy
                 onPress={() =>
-                  Alert.alert('后续主题', '按当前计划优先打磨樱花粉小猪主题，淡黄与淡绿主题后续版本上线～')
+                  Alert.alert(
+                    '后续主题',
+                    '按当前计划优先打磨樱花粉小猪主题，淡黄与淡绿主题后续版本上线～'
+                  )
                 }
                 containerStyle={styles.flex1}
                 style={styles.flex1}>
@@ -324,68 +418,106 @@ export default function ProfileScreen() {
               </Text>
             </View>
 
-            {/* Daily Reminder */}
+            {/* Daily Reminder with Custom Time Picker Button & Switch */}
             <View
               style={[
                 styles.settingRow,
                 { borderBottomColor: colors.divider, borderBottomWidth: 1 },
               ]}>
-              <View style={styles.settingLeft}>
-                <Text style={styles.rowEmoji}>⏰</Text>
-                <View>
-                  <Text style={[styles.rowTitle, { color: colors.ink }]}>
-                    每日记录提醒
-                  </Text>
-                  <Text style={[styles.rowSub, { color: colors.inkSub }]}>
-                    每天 {String(profile.reminderHour).padStart(2, '0')}:
-                    {String(profile.reminderMinute).padStart(2, '0')} 提醒记录
-                  </Text>
+              <Bouncy
+                onPress={() => void openReminderSheet()}
+                containerStyle={styles.flex1}>
+                <View style={styles.settingLeft}>
+                  <Text style={styles.rowEmoji}>⏰</Text>
+                  <View style={styles.flex1}>
+                    <Text style={[styles.rowTitle, { color: colors.ink }]}>
+                      每日记录提醒
+                    </Text>
+                    <View style={styles.reminderTimeLine}>
+                      <View
+                        style={[
+                          styles.timeBadge,
+                          { backgroundColor: colors.accentSoft, borderColor: colors.border },
+                        ]}>
+                        <Text style={[styles.timeBadgeText, { color: colors.ink }]}>
+                          {formatReminderTime(profile.reminderHour, profile.reminderMinute)}
+                        </Text>
+                        <PencilIcon size={11} color={colors.ink} />
+                      </View>
+                      <Text style={[styles.rowSub, { color: colors.inkSub, marginTop: 0 }]}>
+                        点击自定义时间
+                      </Text>
+                    </View>
+                  </View>
                 </View>
-              </View>
+              </Bouncy>
               <Switch
                 value={profile.reminderEnabled}
+                disabled={reminderBusy}
                 onValueChange={(v) => void handleToggleReminder(v)}
                 trackColor={{ false: colors.divider, true: colors.accent }}
                 thumbColor={colors.ink}
               />
             </View>
 
-            {/* Motion Intensity Selector */}
+            {/* Animation Toggle: STRICTLY "动画效果" + ON / OFF */}
             <View
               style={[
-                styles.settingRowCol,
+                styles.settingRow,
                 { borderBottomColor: colors.divider, borderBottomWidth: 1 },
               ]}>
               <View style={styles.settingLeft}>
                 <Text style={styles.rowEmoji}>✨</Text>
-                <Text style={[styles.rowTitle, { color: colors.ink }]}>
-                  动效强度（Telegram 可爱弹跳）
-                </Text>
+                <View>
+                  <Text style={[styles.rowTitle, { color: colors.ink }]}>
+                    动画效果
+                  </Text>
+                  <Text style={[styles.rowSub, { color: colors.inkSub }]}>
+                    {animationsEnabled ? '已开启全部界面与弹跳动效' : '已关闭所有界面动效'}
+                  </Text>
+                </View>
               </View>
-              <View style={styles.motionChips}>
-                {MOTION_OPTIONS.map((opt) => {
-                  const active = motionIntensity === opt.value;
-                  return (
-                    <Bouncy
-                      key={opt.value}
-                      onPress={() => void saveMotionIntensity(opt.value)}
-                      style={[
-                        styles.motionChip,
-                        {
-                          backgroundColor: active ? colors.accent : colors.accentSoft,
-                          borderColor: colors.border,
-                        },
-                      ]}>
-                      <Text
-                        style={[
-                          styles.motionChipText,
-                          { color: colors.ink, fontWeight: active ? '800' : '600' },
-                        ]}>
-                        {opt.label}
-                      </Text>
-                    </Bouncy>
-                  );
-                })}
+              <View
+                style={[
+                  styles.onOffWrap,
+                  { backgroundColor: colors.accentSoft, borderColor: colors.border },
+                ]}>
+                <Bouncy
+                  onPress={() => void saveAnimationsEnabled(true)}
+                  style={[
+                    styles.onOffBtn,
+                    animationsEnabled && {
+                      backgroundColor: colors.accent,
+                      borderColor: colors.border,
+                      borderWidth: 1.6,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.onOffText,
+                      { color: colors.ink, fontWeight: animationsEnabled ? '800' : '600' },
+                    ]}>
+                    ON
+                  </Text>
+                </Bouncy>
+                <Bouncy
+                  onPress={() => void saveAnimationsEnabled(false)}
+                  style={[
+                    styles.onOffBtn,
+                    !animationsEnabled && {
+                      backgroundColor: colors.card,
+                      borderColor: colors.border,
+                      borderWidth: 1.6,
+                    },
+                  ]}>
+                  <Text
+                    style={[
+                      styles.onOffText,
+                      { color: colors.ink, fontWeight: !animationsEnabled ? '800' : '600' },
+                    ]}>
+                    OFF
+                  </Text>
+                </Bouncy>
               </View>
             </View>
 
@@ -444,6 +576,156 @@ export default function ProfileScreen() {
           </InkCard>
         </PopIn>
       </ScrollView>
+
+      {/* Custom Reminder Time & Permissions SlideSheet */}
+      <SlideSheet
+        visible={reminderSheetOpen}
+        onClose={() => setReminderSheetOpen(false)}>
+        <Text style={[styles.sheetTitle, { color: colors.ink }]}>
+          ⏰ 自定义每日提醒时间
+        </Text>
+
+        {/* Permission status bar */}
+        <View
+          style={[
+            styles.permBanner,
+            {
+              backgroundColor:
+                permState === 'denied' ? colors.surplusSoft : colors.accentSoft,
+              borderColor: permState === 'denied' ? colors.surplus : colors.border,
+            },
+          ]}>
+          <Text style={[styles.permText, { color: colors.ink }]}>
+            通知权限：{permLabel}
+          </Text>
+          {permState === 'denied' && Platform.OS !== 'web' ? (
+            <Bouncy
+              onPress={() => void openSystemNotificationSettings()}
+              style={[styles.permBtn, { backgroundColor: colors.card, borderColor: colors.border }]}>
+              <Text style={[styles.permBtnText, { color: colors.ink }]}>
+                去系统设置
+              </Text>
+            </Bouncy>
+          ) : null}
+        </View>
+
+        {/* Interactive Hour : Minute Picker */}
+        <View style={styles.pickerRow}>
+          <View style={styles.pickerCol}>
+            <Text style={[styles.pickerUnit, { color: colors.inkSub }]}>小时</Text>
+            <View style={styles.stepperRow}>
+              <Bouncy
+                onPress={() => adjustHour(-1)}
+                style={[styles.stepBtn, { backgroundColor: colors.accentSoft, borderColor: colors.border }]}>
+                <Text style={[styles.stepSymbol, { color: colors.ink }]}>−</Text>
+              </Bouncy>
+              <Text style={[styles.timeBigDigit, { color: colors.ink }]}>
+                {String(hourDraft).padStart(2, '0')}
+              </Text>
+              <Bouncy
+                onPress={() => adjustHour(1)}
+                style={[styles.stepBtn, { backgroundColor: colors.accent, borderColor: colors.border }]}>
+                <Text style={[styles.stepSymbol, { color: colors.ink }]}>+</Text>
+              </Bouncy>
+            </View>
+          </View>
+
+          <Text style={[styles.colonText, { color: colors.ink }]}>:</Text>
+
+          <View style={styles.pickerCol}>
+            <Text style={[styles.pickerUnit, { color: colors.inkSub }]}>分钟</Text>
+            <View style={styles.stepperRow}>
+              <Bouncy
+                onPress={() => adjustMinute(-5)}
+                style={[styles.stepBtn, { backgroundColor: colors.accentSoft, borderColor: colors.border }]}>
+                <Text style={[styles.stepSymbol, { color: colors.ink }]}>−</Text>
+              </Bouncy>
+              <Text style={[styles.timeBigDigit, { color: colors.ink }]}>
+                {String(minuteDraft).padStart(2, '0')}
+              </Text>
+              <Bouncy
+                onPress={() => adjustMinute(5)}
+                style={[styles.stepBtn, { backgroundColor: colors.accent, borderColor: colors.border }]}>
+                <Text style={[styles.stepSymbol, { color: colors.ink }]}>+</Text>
+              </Bouncy>
+            </View>
+          </View>
+        </View>
+
+        {/* Quick Time Presets */}
+        <View style={styles.presetRow}>
+          {REMINDER_PRESETS.map((p) => {
+            const active = hourDraft === p.hour && minuteDraft === p.minute;
+            return (
+              <Bouncy
+                key={p.label}
+                onPress={() => {
+                  setHourDraft(p.hour);
+                  setMinuteDraft(p.minute);
+                }}
+                style={[
+                  styles.presetChip,
+                  {
+                    backgroundColor: active ? colors.accent : colors.accentSoft,
+                    borderColor: colors.border,
+                  },
+                ]}>
+                <Text style={[styles.presetText, { color: colors.ink }]}>
+                  {p.label}
+                </Text>
+              </Bouncy>
+            );
+          })}
+        </View>
+
+        {reminderStatusMsg ? (
+          <View
+            style={[
+              styles.permBanner,
+              { backgroundColor: colors.surplusSoft, borderColor: colors.surplus },
+            ]}>
+            <Text style={[styles.permText, { color: colors.ink }]}>
+              {reminderStatusMsg}
+            </Text>
+          </View>
+        ) : null}
+
+        {/* Preview Animated Notification Toast Button */}
+        <PillButton
+          label="🔔 预览可爱小猪提醒通知框动画"
+          variant="soft"
+          size="sm"
+          onPress={() => {
+            setReminderSheetOpen(false);
+            setTimeout(() => {
+              showReminderBanner(
+                `🐷 ${formatReminderTime(hourDraft, minuteDraft)} 热量记录提醒`,
+                '今天的热量差记了吗？花 10 秒补全餐食与 TDEE 吧～'
+              );
+            }, 220);
+          }}
+          fullWidth
+          style={styles.previewToastBtn}
+        />
+
+        <View style={styles.sheetBtnRow}>
+          <PillButton
+            label="取消"
+            variant="outline"
+            onPress={() => setReminderSheetOpen(false)}
+            style={styles.flex1}
+            fullWidth
+          />
+          <PillButton
+            label="保存并开启提醒"
+            variant="primary"
+            loading={reminderBusy}
+            onPress={() => void handleSaveReminderTime()}
+            style={styles.flex1}
+            fullWidth
+          />
+        </View>
+      </SlideSheet>
 
       {/* Edit Profile & Goal Bottom Sheet */}
       <SlideSheet
@@ -710,36 +992,146 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingVertical: 12,
-  },
-  settingRowCol: {
-    paddingVertical: 12,
-    gap: 8,
+    gap: 10,
   },
   settingLeft: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
+    flex: 1,
   },
   rowEmoji: {
     fontSize: 17,
   },
-  motionChips: {
+  reminderTimeLine: {
     flexDirection: 'row',
-    gap: 8,
-    paddingLeft: 26,
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 4,
   },
-  motionChip: {
+  timeBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
+    borderWidth: 1.4,
+  },
+  timeBadgeText: {
+    fontFamily: fontFamilies.numberBold,
+    fontSize: 13,
+  },
+  onOffWrap: {
+    flexDirection: 'row',
+    borderWidth: 1.8,
+    borderRadius: radii.pill,
+    padding: 2,
+    gap: 2,
+  },
+  onOffBtn: {
     paddingHorizontal: 12,
     paddingVertical: 5,
     borderRadius: radii.pill,
-    borderWidth: 1.6,
+    minWidth: 46,
+    alignItems: 'center',
   },
-  motionChipText: {
-    fontSize: 12,
+  onOffText: {
+    fontFamily: fontFamilies.numberBold,
+    fontSize: 12.5,
   },
   sheetTitle: {
     fontFamily: fontFamilies.comic,
     fontSize: 20,
+    marginBottom: 12,
+  },
+  permBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1.5,
+    borderRadius: 12,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    marginBottom: 14,
+    gap: 8,
+  },
+  permText: {
+    fontSize: 12,
+    fontWeight: '600',
+    flex: 1,
+  },
+  permBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radii.pill,
+    borderWidth: 1.5,
+  },
+  permBtnText: {
+    fontSize: 11.5,
+    fontWeight: '800',
+  },
+  pickerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    marginBottom: 14,
+  },
+  pickerCol: {
+    alignItems: 'center',
+  },
+  pickerUnit: {
+    fontSize: 12,
+    fontWeight: '600',
+    marginBottom: 6,
+  },
+  stepperRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  stepBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 12,
+    borderWidth: 1.8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  stepSymbol: {
+    fontSize: 20,
+    fontWeight: '800',
+    lineHeight: 22,
+  },
+  timeBigDigit: {
+    fontFamily: fontFamilies.number,
+    fontSize: 34,
+    minWidth: 46,
+    textAlign: 'center',
+  },
+  colonText: {
+    fontFamily: fontFamilies.number,
+    fontSize: 30,
+    marginTop: 20,
+  },
+  presetRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+    marginBottom: 14,
+  },
+  presetChip: {
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: radii.pill,
+    borderWidth: 1.6,
+  },
+  presetText: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  previewToastBtn: {
     marginBottom: 12,
   },
   fieldLabel: {

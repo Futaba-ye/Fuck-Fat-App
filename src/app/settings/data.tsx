@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Alert, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { router } from 'expo-router';
 import { PaperBackground } from '@/components/PaperBackground';
@@ -7,6 +7,7 @@ import { InkCard } from '@/components/InkCard';
 import { PillButton } from '@/components/PillButton';
 import { BackIcon } from '@/components/Icons';
 import { Bouncy } from '@/motion/Bouncy';
+import { SlideSheet } from '@/motion/SlideSheet';
 import { triggerHaptic } from '@/motion/springs';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { fontFamilies } from '@/theme/tokens';
@@ -20,15 +21,23 @@ export default function DataSettingsScreen() {
   const insets = useSafeAreaInsets();
   const bumpDataVersion = useSettingsStore((s) => s.bumpDataVersion);
   const [busy, setBusy] = useState(false);
+  const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+
+  // Two-step confirmation modal state for clearing all records (works identically on iOS/Android/Web!)
+  const [clearStep, setClearStep] = useState<0 | 1 | 2>(0);
 
   const handleExport = async () => {
     setBusy(true);
+    setFeedback(null);
     try {
       const target = await exportBackupToFile();
       triggerHaptic('success');
-      Alert.alert('导出成功', `备份文件已准备好：${target}`);
+      setFeedback({ ok: true, text: `✅ 备份文件已导出：${target}` });
     } catch (err) {
-      Alert.alert('导出失败', err instanceof Error ? err.message : '请稍后重试');
+      setFeedback({
+        ok: false,
+        text: err instanceof Error ? `导出失败：${err.message}` : '导出失败，请稍后重试',
+      });
     } finally {
       setBusy(false);
     }
@@ -36,14 +45,21 @@ export default function DataSettingsScreen() {
 
   const handleImport = async () => {
     setBusy(true);
+    setFeedback(null);
     try {
       const res = await pickAndImportBackup();
       if (res) {
         triggerHaptic('success');
-        Alert.alert('导入成功', `已恢复 ${res.importedCount} 条饮食记录与全部历史数据！`);
+        setFeedback({
+          ok: true,
+          text: `✅ 导入成功，已恢复 ${res.importedCount} 条饮食记录与全部历史数据！`,
+        });
       }
     } catch (err) {
-      Alert.alert('导入失败', err instanceof Error ? err.message : '文件格式错误');
+      setFeedback({
+        ok: false,
+        text: err instanceof Error ? `导入失败：${err.message}` : '文件格式错误',
+      });
     } finally {
       setBusy(false);
     }
@@ -51,36 +67,35 @@ export default function DataSettingsScreen() {
 
   const handleSeedDemo = async () => {
     setBusy(true);
+    setFeedback(null);
     try {
       await seedSampleWeek();
       bumpDataVersion();
       triggerHaptic('success');
-      Alert.alert('已填充示例数据', '已写入近 7 天的餐食、TDEE 与 AI 报告示例，快去日历和记录页体验吧！');
+      setFeedback({
+        ok: true,
+        text: '🐷 已填充近 7 天示例记录（含加餐、TDEE 与 AI 报告），快去日历和记录页体验吧！',
+      });
     } finally {
       setBusy(false);
     }
   };
 
-  const handleClear = () => {
-    const run = async () => {
-      setBusy(true);
-      try {
-        await db.clearAllRecords();
-        bumpDataVersion();
-        triggerHaptic('warning');
-        Alert.alert('已清空', '饮食记录、活动消耗与 AI 报告已清空（BMR 与 AI 密钥不受影响）。');
-      } finally {
-        setBusy(false);
-      }
-    };
-    if (Platform.OS === 'web') {
-      void run();
-      return;
+  const handleFinalConfirmClear = async () => {
+    setClearStep(0);
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await db.clearAllRecords();
+      bumpDataVersion();
+      triggerHaptic('warning');
+      setFeedback({
+        ok: true,
+        text: '🗑️ 已清空全部饮食、活动消耗与 AI 报告记录（BMR 与 AI 密钥不受影响）。',
+      });
+    } finally {
+      setBusy(false);
     }
-    Alert.alert('清空所有记录', '此操作会删除所有饮食和活动记录，建议先导出备份。确定继续？', [
-      { text: '取消', style: 'cancel' },
-      { text: '确定清空', style: 'destructive', onPress: () => void run() },
-    ]);
   };
 
   return (
@@ -108,6 +123,21 @@ export default function DataSettingsScreen() {
           styles.scroll,
           { paddingBottom: Math.max(insets.bottom, 24) + 24 },
         ]}>
+        {feedback ? (
+          <View
+            style={[
+              styles.feedbackBox,
+              {
+                backgroundColor: feedback.ok ? colors.deficitSoft : colors.surplusSoft,
+                borderColor: feedback.ok ? colors.deficit : colors.surplus,
+              },
+            ]}>
+            <Text style={[styles.feedbackText, { color: colors.ink }]}>
+              {feedback.text}
+            </Text>
+          </View>
+        ) : null}
+
         <InkCard style={styles.cardGap}>
           <Text style={[styles.sectionTitle, { color: colors.ink }]}>
             本地备份与恢复（JSON）
@@ -155,17 +185,89 @@ export default function DataSettingsScreen() {
             危险操作
           </Text>
           <Text style={[styles.desc, { color: colors.inkSub }]}>
-            清空全部饮食与活动记录（保留 BMR 设置和 AI 配置）。
+            清空全部饮食与活动记录（保留 BMR 设置和 AI 配置）。需要两步确认以防误触。
           </Text>
           <PillButton
             label="🗑️ 清空全部热量记录"
             variant="danger"
             loading={busy}
-            onPress={handleClear}
+            onPress={() => {
+              triggerHaptic('warning');
+              setClearStep(1);
+            }}
             fullWidth
           />
         </InkCard>
       </ScrollView>
+
+      {/* Two-Step Cross-Platform Confirmation Sheet */}
+      <SlideSheet visible={clearStep > 0} onClose={() => setClearStep(0)}>
+        {clearStep === 1 ? (
+          <>
+            <Text style={[styles.sheetTitle, { color: colors.danger }]}>
+              ⚠️ 确定要清空全部热量记录吗？
+            </Text>
+            <Text style={[styles.sheetDesc, { color: colors.inkSub }]}>
+              此操作将永久删除你的所有饮食记录、每日活动消耗（TDEE）与历史 AI 诊断报告（BMR 与 AI 密钥会被保留）。强烈建议先导出一份 JSON 备份。
+            </Text>
+            <View style={styles.btnStack}>
+              <PillButton
+                label="📤 先去导出备份（推荐）"
+                variant="primary"
+                onPress={() => {
+                  setClearStep(0);
+                  void handleExport();
+                }}
+                fullWidth
+              />
+              <View style={styles.rowBtns}>
+                <PillButton
+                  label="取消"
+                  variant="outline"
+                  onPress={() => setClearStep(0)}
+                  style={styles.flex1}
+                  fullWidth
+                />
+                <PillButton
+                  label="继续清空 (1/2)"
+                  variant="danger"
+                  onPress={() => {
+                    triggerHaptic('warning');
+                    setClearStep(2);
+                  }}
+                  style={styles.flex1}
+                  fullWidth
+                />
+              </View>
+            </View>
+          </>
+        ) : clearStep === 2 ? (
+          <>
+            <Text style={[styles.sheetTitle, { color: colors.danger }]}>
+              🚨 最后确认 (2/2)：清空后无法撤销
+            </Text>
+            <Text style={[styles.sheetDesc, { color: colors.inkSub }]}>
+              请再次确认你要永久清空本机所有热量差与餐食记录。点击下方红色按钮后将立即执行。
+            </Text>
+            <View style={styles.rowBtns}>
+              <PillButton
+                label="我再想想"
+                variant="outline"
+                onPress={() => setClearStep(0)}
+                style={styles.flex1}
+                fullWidth
+              />
+              <PillButton
+                label="确认永久清空"
+                variant="danger"
+                onPress={() => void handleFinalConfirmClear()}
+                style={styles.flex1}
+                fullWidth
+              />
+            </View>
+          </>
+        ) : null}
+      </SlideSheet>
     </PaperBackground>
   );
 }
@@ -194,6 +296,17 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 6,
   },
+  feedbackBox: {
+    borderWidth: 1.6,
+    borderRadius: 14,
+    padding: 12,
+    marginBottom: 14,
+  },
+  feedbackText: {
+    fontSize: 13,
+    fontWeight: '700',
+    lineHeight: 19,
+  },
   cardGap: {
     marginBottom: 14,
   },
@@ -209,5 +322,20 @@ const styles = StyleSheet.create({
   },
   btnStack: {
     gap: 10,
+  },
+  rowBtns: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  flex1: { flex: 1 },
+  sheetTitle: {
+    fontFamily: fontFamilies.comic,
+    fontSize: 20,
+    marginBottom: 8,
+  },
+  sheetDesc: {
+    fontSize: 13,
+    lineHeight: 20,
+    marginBottom: 18,
   },
 });

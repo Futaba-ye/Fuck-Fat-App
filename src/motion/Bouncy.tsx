@@ -4,10 +4,8 @@ import Animated, {
   useAnimatedStyle,
   useSharedValue,
   withSpring,
-  withTiming,
 } from 'react-native-reanimated';
-import { reducedTiming, springs, triggerHaptic, useEffectiveMotion } from './springs';
-import { useSettingsStore } from '@/stores/settingsStore';
+import { springs, triggerHaptic, useMotionEnabled } from './springs';
 
 interface BouncyProps extends Omit<PressableProps, 'style'> {
   children: React.ReactNode;
@@ -31,8 +29,7 @@ export function Bouncy({
   disabled,
   ...rest
 }: BouncyProps) {
-  const motionPref = useSettingsStore((s) => s.motionIntensity);
-  const { isReduced, bouncySpring } = useEffectiveMotion(motionPref);
+  const { enabled, bouncySpring } = useMotionEnabled();
   const scale = useSharedValue(1);
   const rotate = useSharedValue(0);
 
@@ -45,24 +42,23 @@ export function Bouncy({
       disabled={disabled}
       style={containerStyle}
       onPressIn={(e) => {
-        if (!disabled) {
-          scale.set(
-            isReduced
-              ? withTiming(0.97, reducedTiming)
-              : withSpring(scaleTo, springs.snappy)
-          );
-          if (tiltDeg && !isReduced) {
+        if (!disabled && enabled) {
+          scale.set(withSpring(scaleTo, springs.snappy));
+          if (tiltDeg) {
             rotate.set(withSpring(tiltDeg, springs.snappy));
           }
         }
         onPressIn?.(e);
       }}
       onPressOut={(e) => {
-        scale.set(
-          isReduced ? withTiming(1, reducedTiming) : withSpring(1, bouncySpring)
-        );
-        if (tiltDeg && !isReduced) {
-          rotate.set(withSpring(0, bouncySpring));
+        if (enabled) {
+          scale.set(withSpring(1, bouncySpring));
+          if (tiltDeg) {
+            rotate.set(withSpring(0, bouncySpring));
+          }
+        } else {
+          scale.set(1);
+          rotate.set(0);
         }
         onPressOut?.(e);
       }}

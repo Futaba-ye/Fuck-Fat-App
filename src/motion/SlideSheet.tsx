@@ -9,14 +9,14 @@ import {
 } from 'react-native';
 import { Gesture, GestureDetector, GestureHandlerRootView } from 'react-native-gesture-handler';
 import Animated, {
+  cancelAnimation,
   runOnJS,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { reducedTiming, springs, useEffectiveMotion } from './springs';
-import { useSettingsStore } from '@/stores/settingsStore';
+import { springs, useMotionEnabled } from './springs';
 import { useAppTheme } from '@/theme/ThemeProvider';
 
 interface SlideSheetProps {
@@ -27,27 +27,34 @@ interface SlideSheetProps {
 
 export function SlideSheet({ visible, onClose, children }: SlideSheetProps) {
   const { colors } = useAppTheme();
-  const motionPref = useSettingsStore((s) => s.motionIntensity);
-  const { isReduced } = useEffectiveMotion(motionPref);
+  const { enabled } = useMotionEnabled();
 
-  const translateY = useSharedValue(420);
+  const translateY = useSharedValue(enabled ? 420 : 0);
   const backdropOpacity = useSharedValue(0);
 
   useEffect(() => {
+    cancelAnimation(translateY);
+    cancelAnimation(backdropOpacity);
     if (visible) {
-      translateY.set(
-        isReduced
-          ? withTiming(0, reducedTiming)
-          : withSpring(0, springs.snappy)
-      );
-      backdropOpacity.set(withTiming(1, { duration: 180 }));
+      if (enabled) {
+        translateY.set(420);
+        translateY.set(withSpring(0, springs.snappy));
+        backdropOpacity.set(withTiming(1, { duration: 180 }));
+      } else {
+        translateY.set(0);
+        backdropOpacity.set(1);
+      }
     } else {
-      translateY.set(420);
+      translateY.set(enabled ? 420 : 0);
       backdropOpacity.set(0);
     }
-  }, [visible, isReduced, translateY, backdropOpacity]);
+  }, [visible, enabled, translateY, backdropOpacity]);
 
   const dismiss = () => {
+    if (!enabled) {
+      onClose();
+      return;
+    }
     backdropOpacity.set(withTiming(0, { duration: 140 }));
     translateY.set(
       withTiming(420, { duration: 160 }, () => {
@@ -58,18 +65,20 @@ export function SlideSheet({ visible, onClose, children }: SlideSheetProps) {
 
   const pan = Gesture.Pan()
     .onUpdate((e) => {
+      if (!enabled) return;
       if (e.translationY > 0) {
         translateY.set(e.translationY);
       } else {
-        // gentle rubber band resistance upward
         translateY.set(e.translationY * 0.18);
       }
     })
     .onEnd((e) => {
       if (e.translationY > 90 || e.velocityY > 650) {
         runOnJS(dismiss)();
-      } else {
+      } else if (enabled) {
         translateY.set(withSpring(0, springs.bouncy));
+      } else {
+        translateY.set(0);
       }
     });
 

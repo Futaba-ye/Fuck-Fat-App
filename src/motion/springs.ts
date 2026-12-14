@@ -1,8 +1,6 @@
 import { Platform } from 'react-native';
 import * as Haptics from 'expo-haptics';
-import { useReducedMotion } from 'react-native-reanimated';
-
-export type MotionIntensity = 'cute' | 'standard' | 'reduced';
+import { useSettingsStore } from '@/stores/settingsStore';
 
 export const springs = {
   snappy: { damping: 20, stiffness: 320, mass: 0.8 },
@@ -10,8 +8,6 @@ export const springs = {
   cute: { damping: 9, stiffness: 200, mass: 0.8 },
   gentle: { damping: 18, stiffness: 140, mass: 1 },
 } as const;
-
-export const reducedTiming = { duration: 150 } as const;
 
 export function triggerHaptic(kind: 'light' | 'medium' | 'success' | 'warning' = 'light') {
   if (Platform.OS === 'web') return;
@@ -30,13 +26,16 @@ export function triggerHaptic(kind: 'light' | 'medium' | 'success' | 'warning' =
   }
 }
 
-export function useEffectiveMotion(preference: MotionIntensity = 'cute') {
-  const systemReduced = useReducedMotion();
-  const isReduced = systemReduced || preference === 'reduced';
+/**
+ * Unified ON/OFF motion switch:
+ * - ON: all Telegram-style cute spring animations active
+ * - OFF: all animations disabled cleanly
+ */
+export function useMotionEnabled() {
+  const animationsEnabled = useSettingsStore((s) => s.animationsEnabled);
   return {
-    isReduced,
-    intensity: isReduced ? ('reduced' as const) : preference,
-    spring: preference === 'cute' ? springs.cute : springs.snappy,
-    bouncySpring: preference === 'cute' ? springs.bouncy : springs.snappy,
+    enabled: animationsEnabled,
+    spring: springs.cute,
+    bouncySpring: springs.bouncy,
   };
 }

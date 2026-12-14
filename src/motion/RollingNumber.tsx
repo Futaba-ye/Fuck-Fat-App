@@ -1,14 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, type StyleProp, type TextStyle, View } from 'react-native';
 import Animated, {
+  cancelAnimation,
   useAnimatedStyle,
   useSharedValue,
   withSequence,
   withSpring,
   withTiming,
 } from 'react-native-reanimated';
-import { springs, useEffectiveMotion } from './springs';
-import { useSettingsStore } from '@/stores/settingsStore';
+import { springs, useMotionEnabled } from './springs';
 import { fontFamilies } from '@/theme/tokens';
 
 interface RollingNumberProps {
@@ -36,8 +36,7 @@ export function RollingNumber({
   suffixStyle,
   color,
 }: RollingNumberProps) {
-  const motionPref = useSettingsStore((s) => s.motionIntensity);
-  const { isReduced } = useEffectiveMotion(motionPref);
+  const { enabled } = useMotionEnabled();
   const [displayed, setDisplayed] = useState(value);
   const prevRef = useRef(value);
   const popScale = useSharedValue(1);
@@ -45,8 +44,16 @@ export function RollingNumber({
 
   useEffect(() => {
     const startVal = prevRef.current;
-    if (startVal === value || isReduced) {
+    if (!enabled) {
+      cancelAnimation(popScale);
+      cancelAnimation(popY);
+      popScale.set(1);
+      popY.set(0);
       prevRef.current = value;
+      return;
+    }
+
+    if (startVal === value) {
       return;
     }
 
@@ -71,7 +78,6 @@ export function RollingNumber({
     const tick = () => {
       const elapsed = Date.now() - startTime;
       const t = Math.min(1, elapsed / duration);
-      // easeOutCubic
       const eased = 1 - Math.pow(1 - t, 3);
       setDisplayed(Math.round(startVal + (value - startVal) * eased));
       if (t < 1) {
@@ -87,13 +93,13 @@ export function RollingNumber({
       cancelAnimationFrame(rafId);
       prevRef.current = value;
     };
-  }, [value, isReduced, popScale, popY]);
+  }, [value, enabled, popScale, popY]);
 
   const animStyle = useAnimatedStyle(() => ({
     transform: [{ translateY: popY.value }, { scale: popScale.value }],
   }));
 
-  const shownValue = isReduced ? value : displayed;
+  const shownValue = enabled ? displayed : value;
 
   return (
     <Animated.View style={[styles.row, animStyle]}>

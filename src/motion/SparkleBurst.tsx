@@ -1,6 +1,7 @@
 import React, { useEffect } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, {
+  cancelAnimation,
   Easing,
   useAnimatedStyle,
   useSharedValue,
@@ -9,8 +10,7 @@ import Animated, {
   withTiming,
 } from 'react-native-reanimated';
 import Svg, { Path } from 'react-native-svg';
-import { useEffectiveMotion } from './springs';
-import { useSettingsStore } from '@/stores/settingsStore';
+import { useMotionEnabled } from './springs';
 
 interface SparkleBurstProps {
   /** Increment this trigger key each time you want a burst */
@@ -50,18 +50,24 @@ function Particle({
   const opacity = useSharedValue(0);
 
   useEffect(() => {
+    cancelAnimation(progress);
+    cancelAnimation(opacity);
     if (trigger <= 0) return;
-    progress.value = 0;
-    opacity.value = 0;
-    progress.value = withDelay(
-      delay,
-      withTiming(1, { duration: 640, easing: Easing.out(Easing.cubic) })
+    progress.set(0);
+    opacity.set(0);
+    progress.set(
+      withDelay(
+        delay,
+        withTiming(1, { duration: 640, easing: Easing.out(Easing.cubic) })
+      )
     );
-    opacity.value = withDelay(
-      delay,
-      withSequence(
-        withTiming(1, { duration: 120 }),
-        withDelay(240, withTiming(0, { duration: 280 }))
+    opacity.set(
+      withDelay(
+        delay,
+        withSequence(
+          withTiming(1, { duration: 120 }),
+          withDelay(240, withTiming(0, { duration: 280 }))
+        )
       )
     );
   }, [trigger, delay, progress, opacity]);
@@ -104,14 +110,16 @@ function Particle({
 }
 
 export function SparkleBurst({ trigger, size = 120 }: SparkleBurstProps) {
-  const motionPref = useSettingsStore((s) => s.motionIntensity);
-  const { isReduced } = useEffectiveMotion(motionPref);
-  if (isReduced || trigger <= 0) return null;
+  const { enabled } = useMotionEnabled();
+  if (!enabled || trigger <= 0) return null;
 
   return (
     <View
       pointerEvents="none"
-      style={[styles.container, { width: size, height: size, marginLeft: -size / 2, marginTop: -size / 2 }]}>
+      style={[
+        styles.container,
+        { width: size, height: size, marginLeft: -size / 2, marginTop: -size / 2 },
+      ]}>
       {PARTICLES.map((p, idx) => (
         <Particle key={idx} trigger={trigger} {...p} />
       ))}

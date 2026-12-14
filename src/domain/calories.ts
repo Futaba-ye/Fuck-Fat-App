@@ -30,18 +30,21 @@ export function resolveBmrForDate(
 /**
  * Summarizes a single day's calorie balance:
  *   burn = bmr + (activity ?? 0)
- *   diff = intake - burn (null when nothing is logged on this date)
+ *   rawDiff = intake - burn (null when nothing is logged on this date)
+ *   diff = hideDiff ? null : rawDiff
  */
 export function summarizeDay(
   date: string,
   entries: { kcal: number }[],
   bmr: number,
-  activity: number | null
+  activity: number | null,
+  hideDiff: boolean = false
 ): DaySummary {
   const intake = entries.reduce((sum, e) => sum + Math.max(0, Math.round(e.kcal)), 0);
   const safeActivity = activity === null ? null : Math.max(0, Math.round(activity));
   const burn = Math.max(0, Math.round(bmr)) + (safeActivity ?? 0);
   const hasRecords = entries.length > 0 || safeActivity !== null;
+  const rawDiff = hasRecords ? intake - burn : null;
 
   return {
     date,
@@ -49,7 +52,9 @@ export function summarizeDay(
     bmr: Math.max(0, Math.round(bmr)),
     activity: safeActivity,
     burn,
-    diff: hasRecords ? intake - burn : null,
+    diff: hideDiff ? null : rawDiff,
+    rawDiff,
+    hideDiff,
     activityMissing: safeActivity === null,
     entryCount: entries.length,
   };
@@ -64,14 +69,15 @@ export function isOnTarget(diff: number | null, dailyTarget: number): boolean {
 }
 
 /**
- * Computes monthly totals strictly over days that have records (diff !== null).
+ * Computes monthly totals strictly over visible recorded days (diff !== null && !hideDiff).
  */
 export function summarizeMonth(
   month: string,
   daySummaries: DaySummary[],
   dailyTarget: number
 ): MonthSummary {
-  const recorded = daySummaries.filter((d) => d.diff !== null);
+  const recorded = daySummaries.filter((d) => d.diff !== null && !d.hideDiff);
+  const hiddenDays = daySummaries.filter((d) => d.hideDiff).length;
   const recordedDays = recorded.length;
   const totalDiff = recorded.reduce((sum, d) => sum + (d.diff ?? 0), 0);
   const avgDiff = recordedDays > 0 ? Math.round(totalDiff / recordedDays) : 0;
@@ -83,5 +89,6 @@ export function summarizeMonth(
     avgDiff,
     onTargetDays,
     recordedDays,
+    hiddenDays,
   };
 }

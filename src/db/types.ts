@@ -30,6 +30,7 @@ export interface CalorieDb {
 
   getDayLog(date: string): Promise<DayLog | null>;
   setDayActivity(date: string, activityKcal: number | null): Promise<DayLog>;
+  setDayHideDiff(date: string, hideDiff: boolean): Promise<DayLog>;
 
   getFoodEntriesByDate(date: string): Promise<FoodEntry[]>;
   getFoodEntryById(id: number): Promise<FoodEntry | null>;

@@ -4,10 +4,10 @@ import {
   DEFAULT_PROFILE,
   useSettingsStore,
   type AiProviderSettings,
+  type Gender,
   type UserProfile,
 } from '@/stores/settingsStore';
 import { todayStr } from '@/domain/dates';
-import type { MotionIntensity } from '@/motion/springs';
 import type { ThemeName } from '@/theme/tokens';
 
 export async function hydrateAppSettings(): Promise<void> {
@@ -22,17 +22,27 @@ export async function hydrateAppSettings(): Promise<void> {
       ? raw.themeName
       : 'pink';
 
-  const motionIntensity: MotionIntensity =
-    raw.motionIntensity === 'standard' ||
-    raw.motionIntensity === 'reduced' ||
-    raw.motionIntensity === 'cute'
-      ? raw.motionIntensity
-      : 'cute';
+  // Support both new animationsEnabled ('true'/'false') and legacy motionIntensity
+  let animationsEnabled = true;
+  if (raw.animationsEnabled === 'false') {
+    animationsEnabled = false;
+  } else if (raw.animationsEnabled === 'true') {
+    animationsEnabled = true;
+  } else if (raw.motionIntensity === 'reduced') {
+    animationsEnabled = false;
+  }
+
+  const gender: Gender = raw.gender === 'male' ? 'male' : 'female';
 
   const profile: UserProfile = {
     nickname: raw.nickname || DEFAULT_PROFILE.nickname,
+    gender,
+    age: raw.age ? Number(raw.age) : DEFAULT_PROFILE.age,
+    heightCm: raw.heightCm ? Number(raw.heightCm) : DEFAULT_PROFILE.heightCm,
     currentWeight: raw.currentWeight ? Number(raw.currentWeight) : DEFAULT_PROFILE.currentWeight,
     targetWeight: raw.targetWeight ? Number(raw.targetWeight) : DEFAULT_PROFILE.targetWeight,
+    bodyFatPct:
+      raw.bodyFatPct && raw.bodyFatPct !== '' ? Number(raw.bodyFatPct) : null,
     dailyTarget: raw.dailyTarget ? Number(raw.dailyTarget) : DEFAULT_PROFILE.dailyTarget,
     reminderEnabled: raw.reminderEnabled === 'true',
     reminderHour: raw.reminderHour ? Number(raw.reminderHour) : DEFAULT_PROFILE.reminderHour,
@@ -48,7 +58,7 @@ export async function hydrateAppSettings(): Promise<void> {
 
   useSettingsStore.getState().hydrate({
     themeName,
-    motionIntensity,
+    animationsEnabled,
     defaultBmr: currentBmr,
     profile,
     ai,
@@ -59,8 +69,14 @@ export async function saveProfilePatch(patch: Partial<UserProfile>): Promise<voi
   useSettingsStore.getState().updateProfile(patch);
   const record: Record<string, string> = {};
   if (patch.nickname !== undefined) record.nickname = patch.nickname;
+  if (patch.gender !== undefined) record.gender = patch.gender;
+  if (patch.age !== undefined) record.age = String(patch.age);
+  if (patch.heightCm !== undefined) record.heightCm = String(patch.heightCm);
   if (patch.currentWeight !== undefined) record.currentWeight = String(patch.currentWeight);
   if (patch.targetWeight !== undefined) record.targetWeight = String(patch.targetWeight);
+  if (patch.bodyFatPct !== undefined) {
+    record.bodyFatPct = patch.bodyFatPct === null ? '' : String(patch.bodyFatPct);
+  }
   if (patch.dailyTarget !== undefined) record.dailyTarget = String(patch.dailyTarget);
   if (patch.reminderEnabled !== undefined) record.reminderEnabled = String(patch.reminderEnabled);
   if (patch.reminderHour !== undefined) record.reminderHour = String(patch.reminderHour);
@@ -82,9 +98,9 @@ export async function saveAiSettingsPatch(patch: Partial<AiProviderSettings>): P
   }
 }
 
-export async function saveMotionIntensity(intensity: MotionIntensity): Promise<void> {
-  useSettingsStore.getState().setMotionIntensity(intensity);
-  await db.setSetting('motionIntensity', intensity);
+export async function saveAnimationsEnabled(enabled: boolean): Promise<void> {
+  useSettingsStore.getState().setAnimationsEnabled(enabled);
+  await db.setSetting('animationsEnabled', String(enabled));
 }
 
 export async function saveThemeName(theme: ThemeName): Promise<void> {

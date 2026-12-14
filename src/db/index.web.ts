@@ -139,10 +139,26 @@ export const db: CalorieDb = {
 
   async setDayActivity(date, activityKcal) {
     ensureLoaded();
+    const existing = state.dayLogs[date];
     const val = activityKcal === null ? null : Math.max(0, Math.round(activityKcal));
     const log: DayLog = {
       date,
       activityKcal: val,
+      hideDiff: existing?.hideDiff ?? false,
+      updatedAt: new Date().toISOString(),
+    };
+    state.dayLogs[date] = log;
+    persist();
+    return log;
+  },
+
+  async setDayHideDiff(date, hideDiff) {
+    ensureLoaded();
+    const existing = state.dayLogs[date];
+    const log: DayLog = {
+      date,
+      activityKcal: existing?.activityKcal ?? null,
+      hideDiff,
       updatedAt: new Date().toISOString(),
     };
     state.dayLogs[date] = log;
@@ -217,8 +233,14 @@ export const db: CalorieDb = {
     ensureLoaded();
     const entries = await this.getFoodEntriesByDate(date);
     const bmr = resolveBmrForDate(state.bmrHistory, date, DEFAULT_BMR);
-    const activity = state.dayLogs[date]?.activityKcal ?? null;
-    return summarizeDay(date, entries, bmr, activity);
+    const log = state.dayLogs[date];
+    return summarizeDay(
+      date,
+      entries,
+      bmr,
+      log?.activityKcal ?? null,
+      Boolean(log?.hideDiff)
+    );
   },
 
   async getRangeDaySummaries(dates) {
@@ -226,8 +248,14 @@ export const db: CalorieDb = {
     return dates.map((date) => {
       const entries = state.foodEntries.filter((e) => e.date === date);
       const bmr = resolveBmrForDate(state.bmrHistory, date, DEFAULT_BMR);
-      const activity = state.dayLogs[date]?.activityKcal ?? null;
-      return summarizeDay(date, entries, bmr, activity);
+      const log = state.dayLogs[date];
+      return summarizeDay(
+        date,
+        entries,
+        bmr,
+        log?.activityKcal ?? null,
+        Boolean(log?.hideDiff)
+      );
     });
   },
 

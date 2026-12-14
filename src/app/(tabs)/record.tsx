@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Alert,
-  Platform,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
@@ -24,7 +24,7 @@ import { RollingNumber } from '@/motion/RollingNumber';
 import { MascotPig } from '@/motion/MascotPig';
 import { SparkleBurst } from '@/motion/SparkleBurst';
 import { SlideSheet } from '@/motion/SlideSheet';
-import { springs, triggerHaptic } from '@/motion/springs';
+import { springs, triggerHaptic, useMotionEnabled } from '@/motion/springs';
 import { useAppTheme } from '@/theme/ThemeProvider';
 import { fontFamilies, radii } from '@/theme/tokens';
 import { db } from '@/db';
@@ -38,6 +38,7 @@ const QUICK_TDEE = [200, 350, 500, 650, 800];
 
 export default function TodayRecordScreen() {
   const { colors } = useAppTheme();
+  const { enabled: animationsEnabled } = useMotionEnabled();
   const insets = useSafeAreaInsets();
   const dataVersion = useSettingsStore((s) => s.dataVersion);
   const bumpDataVersion = useSettingsStore((s) => s.bumpDataVersion);
@@ -51,6 +52,7 @@ export default function TodayRecordScreen() {
   const [tdeeSheetOpen, setTdeeSheetOpen] = useState(false);
   const [tdeeDraft, setTdeeDraft] = useState('');
   const [actionEntry, setActionEntry] = useState<FoodEntry | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<FoodEntry | null>(null);
   const [celebrateTrigger, setCelebrateTrigger] = useState(0);
   const [showCheerBanner, setShowCheerBanner] = useState(false);
 
@@ -62,16 +64,20 @@ export default function TodayRecordScreen() {
       setEntries(list);
 
       const ratio = sum.burn > 0 ? Math.min(1, sum.intake / sum.burn) : 0;
-      progressRatio.set(withSpring(ratio, springs.gentle));
+      if (animationsEnabled) {
+        progressRatio.set(withSpring(ratio, springs.gentle));
+      } else {
+        progressRatio.set(ratio);
+      }
 
-      if (isOnTarget(sum.diff, dailyTarget) && lastCelebratedDate !== today) {
+      if (!sum.hideDiff && isOnTarget(sum.diff, dailyTarget) && lastCelebratedDate !== today) {
         markCelebratedDate(today);
         setCelebrateTrigger((v) => v + 1);
         setShowCheerBanner(true);
         triggerHaptic('success');
       }
     },
-    [today, dailyTarget, lastCelebratedDate, markCelebratedDate, progressRatio]
+    [today, dailyTarget, lastCelebratedDate, markCelebratedDate, progressRatio, animationsEnabled]
   );
 
   useFocusEffect(
@@ -144,21 +150,23 @@ export default function TodayRecordScreen() {
     triggerHaptic('success');
   };
 
-  const handleDeleteEntry = async (entry: FoodEntry) => {
+  const handleToggleHideToday = async (next: boolean) => {
+    await db.setDayHideDiff(today, next);
+    bumpDataVersion();
+    triggerHaptic('light');
+  };
+
+  const handleRequestDeleteEntry = (entry: FoodEntry) => {
     setActionEntry(null);
-    const run = async () => {
-      await db.deleteFoodEntry(entry.id);
-      bumpDataVersion();
-      triggerHaptic('warning');
-    };
-    if (Platform.OS === 'web') {
-      await run();
-      return;
-    }
-    Alert.alert('删除记录', `确定删除「${entry.name}」吗？`, [
-      { text: '取消', style: 'cancel' },
-      { text: '删除', style: 'destructive', onPress: () => void run() },
-    ]);
+    setDeleteTarget(entry);
+  };
+
+  const handleConfirmDeleteEntry = async () => {
+    if (!deleteTarget) return;
+    await db.deleteFoodEntry(deleteTarget.id);
+    setDeleteTarget(null);
+    bumpDataVersion();
+    triggerHaptic('warning');
   };
 
   const diffValue = summary?.diff ?? 0;
@@ -213,7 +221,11 @@ export default function TodayRecordScreen() {
 
               <View style={styles.heroNumRow}>
                 <SparkleIcon size={16} color={colors.ink} fill={colors.accentSoft} />
-                {summary?.diff === null ? (
+                {summary?.hideDiff ? (
+                  <Text style={[styles.emptyHero, { color: colors.inkSub, fontSize: 28 }]}>
+                    已隐藏（消耗待定）
+                  </Text>
+                ) : summary?.diff === null ? (
                   <Text style={[styles.emptyHero, { color: colors.inkMuted }]}>
                     -- kcal
                   </Text>
@@ -331,7 +343,15 @@ export default function TodayRecordScreen() {
             </Bouncy>
 
             {/* TDEE active burn row */}
-            <View style={[styles.burnRow, { paddingBottom: 2 }]}>
+            <View
+              style={[
+                styles.burnRow,
+                {
+                  borderBottomColor: colors.divider,
+                  borderBottomWidth: 1,
+                  borderStyle: 'dashed',
+                },
+              ]}>
               <MealTag label="今日TDEE" tone="primary" style={styles.burnTag} />
               <View style={styles.burnMid}>
                 <Text style={[styles.burnTitle, { color: colors.ink }]}>
@@ -355,6 +375,24 @@ export default function TodayRecordScreen() {
                   <PencilIcon size={13} color={colors.ink} />
                 </View>
               </Bouncy>
+            </View>
+
+            {/* Hide today's diff toggle when burn is uncertain */}
+            <View style={styles.hideTodayRow}>
+              <View style={styles.flex1}>
+                <Text style={[styles.hideTodayTitle, { color: colors.ink }]}>
+                  🙈 消耗不确定，隐藏今日热量差
+                </Text>
+                <Text style={[styles.burnSub, { color: colors.inkSub }]}>
+                  日历隐藏今日数值，不拉偏月度统计
+                </Text>
+              </View>
+              <Switch
+                value={Boolean(summary?.hideDiff)}
+                onValueChange={(v) => void handleToggleHideToday(v)}
+                trackColor={{ false: colors.divider, true: colors.accent }}
+                thumbColor={colors.ink}
+              />
             </View>
           </InkCard>
         </PopIn>
@@ -517,7 +555,39 @@ export default function TodayRecordScreen() {
                 label="删除记录"
                 variant="danger"
                 icon={<TrashIcon size={16} color={colors.danger} />}
-                onPress={() => void handleDeleteEntry(actionEntry)}
+                onPress={() => handleRequestDeleteEntry(actionEntry)}
+                fullWidth
+              />
+            </View>
+          </>
+        ) : null}
+      </SlideSheet>
+
+      {/* Cross-platform Confirm Delete Entry Sheet */}
+      <SlideSheet
+        visible={Boolean(deleteTarget)}
+        onClose={() => setDeleteTarget(null)}>
+        {deleteTarget ? (
+          <>
+            <Text style={[styles.sheetTitle, { color: colors.danger }]}>
+              确认删除这条记录？
+            </Text>
+            <Text style={[styles.sheetSub, { color: colors.inkSub }]}>
+              将删除「{deleteTarget.name}」（{deleteTarget.kcal} kcal），删除后无法恢复。
+            </Text>
+            <View style={styles.sheetActions}>
+              <PillButton
+                label="取消"
+                variant="outline"
+                onPress={() => setDeleteTarget(null)}
+                style={styles.flex1}
+                fullWidth
+              />
+              <PillButton
+                label="确认删除"
+                variant="danger"
+                onPress={() => void handleConfirmDeleteEntry()}
+                style={styles.flex1}
                 fullWidth
               />
             </View>
@@ -784,5 +854,16 @@ const styles = StyleSheet.create({
   },
   actionStack: {
     gap: 10,
+  },
+  hideTodayRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: 10,
+    gap: 10,
+  },
+  hideTodayTitle: {
+    fontSize: 13.5,
+    fontWeight: '700',
   },
 });
